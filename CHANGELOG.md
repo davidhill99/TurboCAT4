@@ -16,6 +16,20 @@ What changed in each release, newest first. Work not yet in a numbered release i
   (the "super index" layout) and files over 4 GB are understood. Hard and soft links are not listed
   yet; a note says how many were left out. On the 10 GB AmigaVision disk, its two partitions
   (382,517 files and folders) are listed in about 8 seconds
+- **New: Play starts hard disk images.** Play in emulator boots an HDF as DH0:. The emulator never
+  gets the original to write to: it gets a copy, made the first time and kept in TurboCAT's play
+  folder (so the next start is quick and what the Amiga saved is still there), or, if you choose,
+  the original read-only. PFS3 disks such as AmigaVision write to their disk as they start and
+  can't boot read-only ("Write 2 Error 148"), so they always get the copy; the dialog says how big
+  it is, and Play won't start one if there isn't room. If Amiberry or WinUAE already has a
+  configuration for the image (AmigaVision's default.uae), Play uses that Amiga, with its other
+  drives (AmigaVision's Saves disk, its Shared folder) as they are, and only the image swapped for
+  TurboCAT's copy. Otherwise it is an A1200 with the image as its only hard disk. FS-UAE boots
+  images too, without a configuration of its own
+- **Fixed: a hard disk of many WHDLoad games was named after the first one on it.** AmigaVision
+  showed as "1001 Stolen Ideas". A disk or folder holding slaves in more than one game folder is
+  now catalogued as a collection, named after its file, with a note saying how many WHDLoad games
+  it holds (4,256 on AmigaVision). Catalogues made before are put right when TurboCAT opens them
 
 ## 4.0.0-beta.2 — big collections (15 November 2026)
 

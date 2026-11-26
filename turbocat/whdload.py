@@ -1,5 +1,6 @@
 """Read the header of a WHDLoad .slave file to get the game name and credits."""
 
+import posixpath
 import struct
 
 HUNK_HEADER, HUNK_CODE, HUNK_DATA = 0x3F3, 0x3E9, 0x3EA
@@ -50,3 +51,9 @@ def parse_slave(data: bytes):
         info["copyright"] = _cstr(blob, copy_o)
         info["info"] = _cstr(blob, info_o)
     return info
+
+
+def game_folders(slave_paths):
+    """The folders holding these slaves: one for a WHDLoad game (even with a slave for each of
+    several versions, side by side), more for a collection of games."""
+    return sorted({posixpath.dirname(p.replace("\\", "/")).lower() for p in slave_paths})

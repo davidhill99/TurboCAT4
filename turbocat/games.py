@@ -116,6 +116,9 @@ def classify(cat):
         if m["status"] == "empty" or m["kind"] in ("module", "kickstart"):
             continue                 # a tune or a ROM on its own isn't a game, whatever its name
         # Strong signs: always count.
+        if '"whd_games"' in (m["info"] or ""):
+            found[m["id"]] = "a collection of WHDLoad games"
+            continue
         if m["whd_name"] or any(k["whd_name"] for k in kids):
             found[m["id"]] = "WHDLoad game"
             continue

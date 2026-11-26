@@ -357,6 +357,9 @@ def disk_files(cat, top_ids, whole_sets=True):
         tops = set_members(cat, tops[0])
     for top in tops:
         names.append(os.path.basename(top["source"]))
+        if top["kind"] in HDF_KINDS:
+            skipped.append((names[-1], "a hard disk image, which Play starts on its own"))
+            continue
         kids = cat.db.execute("SELECT * FROM media WHERE parent_id=? ORDER BY id", (top["id"],)).fetchall()
         if top["whd_name"] or any(k["whd_name"] for k in kids):
             if top["kind"] == "lha":
@@ -457,6 +460,288 @@ def model_for_workbench(major, model):
     """The Amiga to use: `model`, or a newer one if this Workbench needs a later Kickstart."""
     need = WB_MODEL.get(major or 1, "A500")
     return need if MODELS.index(need) > MODELS.index(model) else model
+
+
+# ---------------------------------------------------------------- hard disk images
+
+# A hard disk image (HDF) is started by booting it. The emulator gets a copy of it (kept, like a
+# floppy's, so what the Amiga saved is there the next time) or the original read-only, never the
+# original to write to. PFS3, the filesystem of big game collections such as AmigaVision, writes
+# to its disk as it mounts and won't start from a read-only one ("Write 2 Error 148").
+HDF_KINDS = ("hdf",)
+HDF_COPY_DIR = "Hard disks"
+SPARE_SPACE = 1 << 30                 # leave at least 1 GB free after making a copy
+AMIBERRY_CONF = ["~/.var/app/com.blitterstudio.amiberry/config/amiberry/amiberry.conf",
+                 "~/.config/amiberry/amiberry.conf", "~/Amiberry/conf/amiberry.conf",
+                 "~/Library/Application Support/Amiberry/Configurations/amiberry.conf",
+                 "~/Documents/Amiberry/Configurations/amiberry.conf"]
+CONFIG_DIRS = {"amiberry": ["~/Amiberry/Configurations", "~/Amiberry/conf",
+                            "~/.var/app/com.blitterstudio.amiberry/config/amiberry/conf",
+                            "~/Library/Application Support/Amiberry/Configurations",
+                            "~/Documents/Amiberry/Configurations"],
+               "winuae": ["%PUBLIC%/Documents/Amiga Files/WinUAE/Configurations",
+                          "~/Documents/Amiga Files/WinUAE/Configurations",
+                          "~/Documents/WinUAE/Configurations"]}
+
+
+def hard_disk(cat, top_ids):
+    """The catalogued hard disk image Play would boot (a row), or None: Play starts one HDF alone."""
+    tops = [cat.media_by_id(i) for i in top_ids]
+    tops = [t for t in tops if t is not None]
+    if len(tops) == 1 and tops[0]["kind"] in HDF_KINDS and tops[0]["parent_id"] is None:
+        return tops[0]
+    return None
+
+
+def _expand(p):
+    return os.path.expandvars(os.path.expanduser(p))
+
+
+def amiberry_settings():
+    """Amiberry's own settings (amiberry.conf): {key: value}, e.g. config_path, harddrive_path."""
+    for p in AMIBERRY_CONF:
+        try:
+            with open(_expand(p), encoding="utf-8", errors="replace") as f:
+                return dict(line.rstrip("\r\n").split("=", 1) for line in f if "=" in line)
+        except OSError:
+            continue
+    return {}
+
+
+def _config_dirs(emu, settings):
+    dirs = [settings.get("config_path", "")] if emu == "amiberry" else []
+    dirs += CONFIG_DIRS.get(emu, [])
+    out = []
+    for d in dirs:
+        d = _expand(d) if d else ""
+        if d and "%PUBLIC%" not in d and os.path.isdir(d) and d not in out:
+            out.append(d)
+    return out
+
+
+def _hardfile_field(key, value):
+    """(start, end) of the image's path in a hardfile2= / uaehf<n>=hdf, line's value, or None.
+    hardfile2=rw,DH0:path,0,0,0,512,0,,uae0   uaehf0=hdf,rw,DH0:path,...   ("path" if it has a comma)"""
+    if key == "hardfile2":
+        skip = 1
+    elif re.fullmatch(r"uaehf\d+", key) and value.startswith("hdf,"):
+        skip = 2
+    else:
+        return None
+    pos = 0
+    for _ in range(skip):
+        pos = value.find(",", pos) + 1
+        if pos == 0:
+            return None
+    colon = value.find(":", pos)
+    if colon < 0:
+        return None
+    start = colon + 1
+    if value[start:start + 1] == '"':
+        end = value.find('"', start + 1)
+        return (start, end + 1) if end > 0 else None
+    end = value.find(",", start)
+    return start, end if end >= 0 else len(value)
+
+
+def _unquote(p):
+    return p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p
+
+
+def _same_file(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _resolve(p, cfg_dir, settings):
+    """Where a hardfile path in a config is: absolute, or in the emulator's hard drive folder."""
+    p = _expand(_unquote(p))
+    if os.path.isabs(p):
+        return p
+    for base in (settings.get("harddrive_path", ""), cfg_dir, "~/Amiberry/HardDrives"):
+        if base and os.path.exists(os.path.join(_expand(base), p)):
+            return os.path.join(_expand(base), p)
+    return p
+
+
+def configs_for(emu, hdf, settings=None):
+    """The emulator's own configurations (.uae files) that use this hard disk image, best first:
+    the ones that boot from it (DH0, or the first hard drive) before the rest."""
+    settings = amiberry_settings() if settings is None and emu == "amiberry" else (settings or {})
+    found = []
+    for d in _config_dirs(emu, settings):
+        for cfg in sorted(glob.glob(os.path.join(glob.escape(d), "*.uae"))):
+            try:
+                with open(cfg, encoding="utf-8", errors="replace") as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                continue
+            order = None
+            for n, line in enumerate(lines):
+                key, _, value = line.partition("=")
+                span = _hardfile_field(key.strip(), value)
+                if span and _same_file(_resolve(value[span[0]:span[1]], d, settings), hdf):
+                    order = n
+                    break
+            if order is not None:
+                found.append((order, cfg))
+    found.sort(key=lambda o: o[0])
+    return [cfg for _, cfg in found]
+
+
+def hdf_config(cfg, hdf, use, read_only, extra=()):
+    """A copy of the emulator configuration `cfg`, written to TurboCAT's play folder, with the
+    hardfile `hdf` replaced by `use` (a copy, or the original read-only). Other drives in it are
+    kept as they are. extra: more (key, value) settings at the end. Returns the new file's path."""
+    settings = amiberry_settings()
+    cfg_dir = os.path.dirname(cfg)
+    with open(cfg, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    quoted = f'"{use}"' if "," in use else use
+    access = "ro" if read_only else "rw"
+    out = [f"; Written by TurboCAT from {cfg}, for this start of the emulator"]
+    for line in lines:
+        key, eq, value = line.partition("=")
+        k = key.strip()
+        span = _hardfile_field(k, value) if eq else None
+        if span and _same_file(_resolve(value[span[0]:span[1]], cfg_dir, settings), hdf):
+            value = value[:span[0]] + quoted + value[span[1]:]
+            parts = value.split(",", 2 if k != "hardfile2" else 1)
+            if k == "hardfile2":
+                parts[0] = access
+            else:
+                parts[1] = access
+            line = f"{key}=" + ",".join(parts)
+        elif k == "use_gui":
+            continue                       # start straight away, as Play always does
+        out.append(line)
+    out.append("use_gui=no")
+    out += [f"{k}={v}" for k, v in extra]
+    os.makedirs(PLAY_DIR, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(cfg))[0]
+    path = os.path.join(PLAY_DIR, f"turbocat-{gotek.safe_name(stem)}.uae")
+    with open(path + ".part", "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    os.replace(path + ".part", path)
+    return path
+
+
+def hdf_copy_path(src):
+    """Where Play keeps its copy of a hard disk image: named after the original's path, size and
+    time, so a changed original gets a new copy."""
+    st = os.stat(src)
+    key = hashlib.sha1(f"{os.path.abspath(src)}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:8]
+    stem, ext = os.path.splitext(gotek.safe_name(os.path.basename(src)))
+    return os.path.join(PLAY_DIR, HDF_COPY_DIR, f"{stem} [{key}]{ext or '.hdf'}")
+
+
+def hdf_copy_ready(src):
+    p = hdf_copy_path(src)
+    return os.path.isfile(p) and os.path.getsize(p) == os.path.getsize(src)
+
+
+def hdf_copy_room(src):
+    """(enough room, bytes free) for a copy of `src` in the play folder (an existing copy counts)."""
+    if hdf_copy_ready(src):
+        return True, None
+    folder = PLAY_DIR
+    while not os.path.isdir(folder):
+        folder = os.path.dirname(folder)
+    free = shutil.disk_usage(folder).free
+    return free >= os.path.getsize(src) + SPARE_SPACE, free
+
+
+def copy_hdf(src, progress=None, stop=None, chunk=64 << 20):
+    """Copy a hard disk image to the play folder (once: the copy is kept). Older copies of the same
+    original are removed. progress(done, total); stop() -> True abandons the copy. Returns the copy's
+    path, or None if stopped."""
+    dest = hdf_copy_path(src)
+    if hdf_copy_ready(src):
+        return dest
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    stem = os.path.basename(dest).rsplit(" [", 1)[0]
+    for old in glob.glob(os.path.join(glob.escape(os.path.dirname(dest)), glob.escape(stem + " [") + "*")):
+        if old != dest:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    total = os.path.getsize(src)
+    part = dest + ".part"
+    done = 0
+    with open(src, "rb") as fi, open(part, "wb") as fo:
+        while done < total:
+            if stop and stop():
+                break
+            try:          # in the kernel where it can (Linux): no trip through Python's memory
+                n = os.copy_file_range(fi.fileno(), fo.fileno(), min(chunk, total - done))
+            except (AttributeError, OSError):
+                data = fi.read(min(chunk, total - done))
+                fo.write(data)
+                n = len(data)
+            if n <= 0:
+                break
+            done += n
+            if progress:
+                progress(done, total)
+    if done != total:
+        os.remove(part)
+        return None
+    os.replace(part, dest)
+    return dest
+
+
+def hdf_geometry(m):
+    """The hardfile geometry for an image: an RDB disk describes itself (0,0,0); a bare partition
+    is the usual UAE one (32 sectors, 1 surface, 2 reserved blocks)."""
+    try:
+        import json
+        layout = json.loads(m["info"] or "{}").get("layout", "")
+    except ValueError:
+        layout = ""
+    return "0,0,0,512" if layout == "RDB" else "32,1,2,512"
+
+
+def hdf_command(emulator, base, model, rom, hdf, read_only, geometry="0,0,0,512", config=None,
+                display="window"):
+    """The command that boots a hard disk image. With `config` (a .uae file from hdf_config, for
+    Amiberry or WinUAE) the Amiga is the one that configuration describes; otherwise it is `model`
+    with `hdf` as DH0:."""
+    access = "ro" if read_only else "rw"
+    quoted = f'"{hdf}"' if "," in hdf else hdf
+    hardfile = f"{access},DH0:{quoted},{geometry},0,,uae0"
+    if emulator == "amiberry":
+        if config:
+            return list(base) + ["-f", config, "-G"] + display_args(emulator, display)
+        cmd = list(base) + ["--model", model, "-G"]
+        if rom:
+            cmd += ["-r", rom]
+        cmd += display_args(emulator, display)
+        if model == "A1200":
+            cmd += ["-s", f"fastmem_size={A1200_FAST_MB}"]
+        return cmd + ["-s", f"hardfile2={hardfile}", "-s", f"uaehf0=hdf,{hardfile}"]
+    if emulator == "winuae":
+        if config:
+            return list(base) + ["-f", config]
+        chipset, cpu, chip, slow, fast = WINUAE_MODELS.get(model, WINUAE_MODELS["A500"])
+        settings = [("use_gui", "no"), ("chipset", chipset), ("cpu_type", cpu), ("chipmem_size", chip),
+                    ("bogomem_size", slow), ("fastmem_size", fast), ("hardfile2", hardfile),
+                    ("uaehf0", f"hdf,{hardfile}")]
+        if rom:
+            settings.append(("kickstart_rom_file", rom))
+        return _winuae(base, settings + _winuae_display(display))
+    os.makedirs(FSUAE_DIR, exist_ok=True)
+    cmd = list(base) + [f"--base_dir={FSUAE_DIR}", f"--amiga_model={model}"] + display_args(emulator, display)
+    if rom:
+        cmd.append(f"--kickstart_file={rom}")
+    if model == "A1200":
+        cmd.append(f"--fast_memory={A1200_FAST_MB * 1024}")
+    cmd.append(f"--hard_drive_0={hdf}")
+    if read_only:
+        cmd.append("--hard_drive_0_read_only=1")
+    return cmd
 
 
 # ---------------------------------------------------------------- starting

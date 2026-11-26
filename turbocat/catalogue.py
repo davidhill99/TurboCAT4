@@ -190,6 +190,7 @@ class Catalogue:
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
         self._mark_empty()
+        self._unname_collections()
 
     def _mark_empty(self):
         """Give empty files and blank disks their own status (catalogues made before 4.0.0-alpha.4
@@ -199,6 +200,29 @@ class Catalogue:
         self.db.commit()      # always: an open transaction would block other connections
 
     # ------------------------------------------------------------ writing
+    def _unname_collections(self):
+        """A hard disk or folder of many WHDLoad games was named after the first slave found in it
+        (catalogues made before 4.0.0-beta.3: AmigaVision showed as "1001 Stolen Ideas"). Done once."""
+        if self.get_meta("whd_collections_fixed"):
+            return
+        from .whdload import game_folders
+        for m in self.db.execute("SELECT id, info FROM media WHERE whd_name!='' AND kind IN ('hdf','folder')").fetchall():
+            slaves = [r[0] for r in self.db.execute(
+                "SELECT path FROM files WHERE media_id=? AND lower(path) LIKE '%.slave'", (m["id"],))]
+            games = game_folders(slaves)
+            if len(games) < 2:
+                continue
+            try:
+                info = json.loads(m["info"] or "{}")
+            except ValueError:
+                info = {}
+            for k in ("whd_name", "whd_copy", "whd_info", "whd_slave"):
+                info.pop(k, None)
+            info["whd_games"] = len(games)
+            self.db.execute("UPDATE media SET whd_name='', whd_copy='', whd_info='', info=? WHERE id=?",
+                            (json.dumps(info), m["id"]))
+        self.set_meta("whd_collections_fixed", True)          # (commits)
+
     def known_unchanged(self, source, size, mtime):
         row = self.db.execute(
             "SELECT id FROM media WHERE source=? AND parent_id IS NULL AND size=? AND mtime=?",

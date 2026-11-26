@@ -65,6 +65,7 @@ def analyse_container(kind, data, name, source, depth, catalogue, parent_id, num
         res.problems.append(f"could not read: {ex}")
 
     files, inner = [], []
+    slaves = []                       # WHDLoad slaves found: one game, or a collection of them
     unreadable = 0
     kept = 0
     total_size = sum(fe.size or 0 for fe in res.files if not fe.is_dir) or 1
@@ -96,6 +97,8 @@ def analyse_container(kind, data, name, source, depth, catalogue, parent_id, num
         lname = fe.path.lower()
         if lname.endswith(".slave"):
             slave = whdload.parse_slave(content)
+            if slave:
+                slaves.append(fe.path)
             if slave and "whd_name" not in res.info:
                 res.info["whd_name"] = slave["name"]
                 res.info["whd_copy"] = slave["copyright"]
@@ -119,6 +122,12 @@ def analyse_container(kind, data, name, source, depth, catalogue, parent_id, num
                              for m in res.fs_issues]
     if res.notes:
         res.info["notes"] = res.notes
+    games = whdload.game_folders(slaves)
+    if len(games) > 1:
+        # A collection (a hard disk of WHDLoad games, a folder of them): not named after its first.
+        for k in ("whd_name", "whd_copy", "whd_info", "whd_slave"):
+            res.info.pop(k, None)
+        res.info["whd_games"] = len(games)
 
     whole = data if data is not None else None
     rec = {

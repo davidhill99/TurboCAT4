@@ -332,6 +332,9 @@ def load_items(cat, progress=None):
             status = worst["status"]
 
         title, from_text = m["whd_name"] or disk["volume"] or "", False
+        if info.get("whd_games", 0) > 1:
+            # A collection of WHDLoad games (AmigaVision): its file's name says more than "Amiga"
+            title = pictures.clean_title(m["source"]) or title
         if status == "empty":
             title = "Empty file" if not disk["size"] else "Blank disk"
         if not title and disk is m and kind in ARCHIVE_KINDS:
@@ -2446,7 +2449,8 @@ class DetailsPanel(QFrame):
         self.copy_btn.setVisible(floppy and not m["whd_name"])
         ipf = item.game and bool(self.cat.db.execute(
             "SELECT 1 FROM files WHERE media_id=? AND lower(path) LIKE '%.ipf' LIMIT 1", (m["id"],)).fetchone())
-        playable = floppy or ipf or (bool(m["whd_name"]) and kind == "lha")
+        playable = floppy or ipf or (bool(m["whd_name"]) and kind == "lha") \
+            or (kind in emulator.HDF_KINDS and m["status"] not in ("empty", "error"))
         self.play_ids = list(item.members) if item.members else [m["id"]]
         play_text, play_tip, play_on = "Play in emulator", PLAY_TIP, True
         if not playable and item.cover is not None:
@@ -2678,6 +2682,11 @@ class DetailsPanel(QFrame):
             lines = [x for x in (m["whd_copy"], m["whd_info"]) if x]
             self._add_note(Note("accent", "game", f"<b>WHDLoad game:</b> {_esc(m['whd_name'])}",
                                       lines))
+        elif _j(m["info"], {}).get("whd_games", 0) > 1:
+            hd = kind in emulator.HDF_KINDS
+            self._add_note(Note("accent", "game", f"<b>{_j(m['info'], {})['whd_games']:,} WHDLoad games</b> "
+                                f"on this {'hard disk' if hd else 'folder'}",
+                                ["Play starts the whole disk."] if hd else []))
 
         if item.repaired:
             made = repair.log_for(item.sha1)
@@ -3469,9 +3478,16 @@ class PlayDialog(QDialog):
         self.setObjectName("dialog")
         self.setWindowTitle("Play in emulator")
         self.setMinimumWidth(600)
-        self.files, self.whdload, skipped, names = emulator.disk_files(cat, ids)
+        self.hdf, self.hdf_ok = emulator.hard_disk(cat, ids), False
+        if self.hdf is not None:
+            self.files, self.whdload, skipped = [], None, []
+            names = [os.path.basename(self.hdf["source"])]
+            self.hdf_configs = {e: emulator.configs_for(e, self.hdf["source"]) for e in ("amiberry", "winuae")
+                                if e in emulators and os.path.exists(self.hdf["source"])}
+        else:
+            self.files, self.whdload, skipped, names = emulator.disk_files(cat, ids)
         self.roms = emulator.find_kickstarts()
-        guess = emulator.guess_model(names)
+        guess = "A1200" if self.hdf is not None else emulator.guess_model(names)
         # A disk with no boot block was opened from Workbench: start a Workbench disk first
         self.boots = True if self.whdload or not self.files else emulator.first_disk_boots(cat, ids)
         self.workbenches = emulator.find_workbenches(cat) if self.files and not self.whdload else []
@@ -3524,6 +3540,9 @@ class PlayDialog(QDialog):
                                      "No Workbench disk is catalogued. Scan the folder with your "
                                      "Workbench disks (from Amiga Forever, or your own) and Play will "
                                      "start Workbench first."), ui_font(12), "muted"))
+        self.hdf_box = None
+        if self.hdf is not None:
+            self._hdf_setup(v)
         if skipped:
             v.addWidget(_wrap_label("Left out: " + "; ".join(f"{n} ({w})" for n, w in skipped[:4]),
                                     ui_font(12), "muted"))
@@ -3575,6 +3594,7 @@ class PlayDialog(QDialog):
         self.rom_note = _wrap_label("", ui_font(12), "muted")
         v.addWidget(self.rom_note)
         self.model_box.currentIndexChanged.connect(self._rom_text)
+        self.emu_box.currentIndexChanged.connect(self._rom_text)
         self._rom_text()
         self._wb_changed()
 
@@ -3586,7 +3606,7 @@ class PlayDialog(QDialog):
         self.go.setObjectName("primary")
         self.go.setDefault(True)
         self.go.clicked.connect(self.start)
-        self.go.setEnabled(bool(self.files or self.whdload))
+        self.go.setEnabled(bool(self.files or self.whdload or self.hdf_ok))
         for b in (cancel, self.go):
             b.setFont(ui_font(14, QFont.Weight.DemiBold))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -3602,7 +3622,12 @@ class PlayDialog(QDialog):
     def _wb_changed(self, *_):
         files = self._drive_files()
         wb = files[:1] == ["(Workbench)"]
-        if self.whdload:
+        if self.hdf is not None:
+            what = f"Hard disk image, {_mb(self.hdf['size'] or 0)}, booted as DH0:"
+            info = _j(self.hdf["info"], {})
+            if info.get("partitions"):
+                what += " (" + ", ".join(info["partitions"]) + ")"
+        elif self.whdload:
             what = "WHDLoad game, started by Amiberry's WHDLoad booter"
         elif wb:
             k = min(len(self.files), emulator.DRIVES - 1)
@@ -3635,7 +3660,62 @@ class PlayDialog(QDialog):
             lst.addItem(it)
         lst.setFixedHeight(min(len(files), 6) * (max(lst.sizeHintForRow(0), 20) + 6) + 12)
 
-    def _rom_text(self):
+    def _hdf_setup(self, v):
+        """For a hard disk image: a copy or the original read-only, and what is known about it."""
+        src = self.hdf["source"]
+        self.hdf_ok = os.path.exists(src)
+        if not self.hdf_ok:
+            v.addWidget(_wrap_label(f"The image isn't there any more: {_esc(src)}", ui_font(12), "muted"))
+            return
+        size = os.path.getsize(src)
+        pfs3 = "PFS3" in (self.hdf["fs"] or "") or "PFS3" in (self.hdf["info"] or "")
+        room, free = emulator.hdf_copy_room(src)
+        ready = emulator.hdf_copy_ready(src)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        lab = QLabel("Hard disk")
+        lab.setFont(ui_font(13, QFont.Weight.DemiBold))
+        box = self.hdf_box = QComboBox()
+        box.setFont(ui_font(13))
+        box.setMinimumHeight(36)
+        if room:
+            box.addItem("A copy, kept for next time" + ("" if ready else f" (copied first: {_mb(size)})"), "copy")
+        if not pfs3:
+            box.addItem("The original, read-only", "ro")
+        row.addWidget(lab)
+        row.addWidget(box, 1)
+        v.addLayout(row)
+        notes = []
+        if pfs3:
+            notes.append("This disk uses PFS3, which writes to its disk as it starts, so it can't start "
+                         "read-only: the emulator gets a copy, and the original is never changed.")
+        else:
+            notes.append("Read-only keeps the original exactly as it is, but programs can't save to it.")
+        if not room:
+            notes.append(f"There isn't room for a copy ({_mb(size)} needed, {_mb(free)} free).")
+            if pfs3:
+                self.hdf_ok = False
+        elif not ready:
+            notes.append(f"The copy is kept in {_esc(os.path.dirname(emulator.hdf_copy_path(src)))}, so "
+                         "the next start is quick and what the Amiga saved is still there; delete it "
+                         "there to get the space back.")
+        v.addWidget(_wrap_label(" ".join(notes), ui_font(12), "muted"))
+
+    def _hdf_config(self):
+        """The emulator's own configuration for this image, if it has one (Amiberry, WinUAE)."""
+        if self.hdf is None:
+            return None
+        cfgs = self.hdf_configs.get(self.emu_box.currentData()) or []
+        return cfgs[0] if cfgs else None
+
+    def _rom_text(self, *_):
+        cfg = self._hdf_config()
+        self.model_box.setEnabled(cfg is None)
+        if cfg:
+            self.rom_note.setText(f"The Amiga is the one set up in {emulator.NAMES[self.emu_box.currentData()]}'s "
+                                  f"configuration for this disk, {os.path.basename(cfg)} (its other drives "
+                                  "too), with TurboCAT's copy of the disk in place of the original.")
+            return
         mdl = self.model_box.currentData()
         rom = self.roms.get(mdl)
         self.rom_note.setText(f"Kickstart: {rom}" if rom else
@@ -3648,6 +3728,9 @@ class PlayDialog(QDialog):
         display = self.display_box.currentData()
         self.cat.set_meta("emulator", emu)
         self.cat.set_meta("emulator_display", display)
+        if self.hdf is not None:
+            self._start_hdf(emu, mdl, display)
+            return
         files = self.files
         if self.wb_check is not None and self.wb_check.isChecked():
             try:
@@ -3663,6 +3746,61 @@ class PlayDialog(QDialog):
             QMessageBox.warning(self, "Play in emulator", f"The emulator could not be started: {ex}")
             return
         self.accept()
+
+
+    def _start_hdf(self, emu, mdl, display):
+        src = self.hdf["source"]
+        read_only = self.hdf_box.currentData() == "ro"
+        use = src
+        try:
+            if not read_only:
+                use = self._copy_hdf(src)
+                if use is None:
+                    return                         # stopped
+            cfg = self._hdf_config()
+            if cfg:
+                cfg = emulator.hdf_config(cfg, src, use, read_only)
+            cmd = emulator.hdf_command(emu, self.emulators[emu], mdl, self.roms.get(mdl), use, read_only,
+                                       emulator.hdf_geometry(self.hdf), config=cfg, display=display)
+            emulator.launch(cmd)
+        except OSError as ex:
+            QMessageBox.warning(self, "Play in emulator", f"The emulator could not be started: {ex}")
+            return
+        self.accept()
+
+    def _copy_hdf(self, src):
+        """Copy the image (once), showing how far it has got. The copy's path, or None if stopped."""
+        if emulator.hdf_copy_ready(src):
+            return emulator.hdf_copy_path(src)
+        prog = QProgressDialog(f"Copying {os.path.basename(src)} for the emulator…", "Stop", 0, 1000, self)
+        prog.setWindowTitle("Play in emulator")
+        prog.setMinimumDuration(0)
+        prog.setValue(0)
+        out = {}
+
+        def copy():
+            try:
+                out["path"] = emulator.copy_hdf(src, progress=lambda d, t: out.update(done=d, total=t),
+                                                stop=lambda: out.get("stop"))
+            except OSError as ex:
+                out["error"] = ex
+
+        worker = threading.Thread(target=copy, daemon=True)
+        try:
+            worker.start()
+            while worker.is_alive():
+                if out.get("total"):
+                    prog.setValue(int(1000 * out["done"] / out["total"]))
+                    prog.setLabelText(f"Copying {os.path.basename(src)} for the emulator…  "
+                                      f"{_mb(out['done'])} of {_mb(out['total'])}")
+                QApplication.processEvents()
+                out["stop"] = prog.wasCanceled()
+                worker.join(0.05)
+        finally:
+            prog.close()
+        if "error" in out:
+            raise out["error"]
+        return out.get("path")
 
 
 # ---------------------------------------------------------------- Gotek
