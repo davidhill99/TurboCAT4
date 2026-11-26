@@ -5,6 +5,18 @@ Author: David Hill
 What changed in each release, newest first. Work not yet in a numbered release is under
 **Unreleased**.
 
+## Unreleased
+
+- **New: hard disk images with PFS3 partitions are catalogued.** PFS3 (DosType PFS\1, PFS\2,
+  PFS\3 or PDS\3) is what AmigaVision, ClassicWB and most big WHDLoad set-ups use, and until now
+  such a partition only got the warning "filesystem 'PFS\x01' is not supported yet" and no files.
+  TurboCAT now reads PFS3 itself (read-only, nothing is ever written to the image), on RDB disks
+  and bare partition images alike: every file and folder with its size, date, comment and
+  protection bits, and the files' contents for checking and finding duplicates. Big partitions
+  (the "super index" layout) and files over 4 GB are understood. Hard and soft links are not listed
+  yet; a note says how many were left out. On the 10 GB AmigaVision disk, its two partitions
+  (382,517 files and folders) are listed in about 8 seconds
+
 ## 4.0.0-beta.2 — big collections (15 November 2026)
 
 - **Fixed: pictures found online didn't show, and every start looked all the disks up online

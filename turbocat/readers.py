@@ -14,7 +14,7 @@ import tempfile
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
-from . import bootblock, lzx, paths, tools
+from . import bootblock, lzx, paths, pfs3, tools
 
 DD_SIZE, HD_SIZE = 901120, 1802240
 AMIGA_EPOCH = datetime.datetime(1978, 1, 1)
@@ -196,6 +196,25 @@ def read_dos_blkdev(blkdev, res: ContainerResult, validate=True):
     return vol
 
 
+def read_pfs3_blkdev(blkdev, res: ContainerResult):
+    """List a PFS3 partition (DosType PFS\\1-3, PDS\\3) into res, like read_dos_blkdev."""
+    vol = pfs3.open_blkdev(blkdev)
+    res.volume = vol.name
+    res.fs = "PFS3"
+    res.info["dostype"] = f"{vol.dostype[:3].decode('latin-1')}\\{vol.dostype[3]}"   # PFS\1
+    for path, e in vol.walk():
+        out = FileEntry(path, 0 if e.is_dir else e.size, e.date, e.comment,
+                        pfs3.protect_str(e.protect), e.is_dir)
+        if not e.is_dir:
+            out.read = lambda e=e: vol.read_file(e)
+        res.files.append(out)
+    res.problems += vol.errors
+    if vol.skipped_links:
+        res.notes.append(f"{vol.skipped_links} link{'s' if vol.skipped_links != 1 else ''} "
+                         "(hard or soft) not listed")
+    return vol
+
+
 # ---------------------------------------------------------------- ADF
 
 def read_adf(data: bytes, kind="adf", validate=True) -> ContainerResult:
@@ -337,11 +356,14 @@ def read_hdf(path_or_data) -> ContainerResult:
                         pres.fs = bootblock.DOS_TYPES.get(first[3], "")
                         read_dos_blkdev(blk, pres)
                         pname_desc = f"{pname} ({pres.volume}, {pres.fs})"
+                    elif pfs3.is_pfs(first):
+                        read_pfs3_blkdev(blk, pres)
+                        pname_desc = f"{pname} ({pres.volume}, {pres.fs})"
                     else:
                         tag = first[:4].rstrip(b"\x00")
                         pres.warnings.append(
                             f"partition {pname}: filesystem {tag.decode('latin-1', 'replace')!r} "
-                            "is not supported yet (only OFS/FFS)")
+                            "is not supported yet (only OFS/FFS and PFS3)")
                 except Exception as ex:
                     pres.problems.append(f"partition {pname}: {ex}")
                 parts.append(pname_desc)
@@ -352,6 +374,8 @@ def read_hdf(path_or_data) -> ContainerResult:
                 res.problems += [f"{pname}: {m}" for m in pres.problems]
                 res.warnings += [m if m.startswith("partition") else f"{pname}: {m}"
                                  for m in pres.warnings]
+                if pres.fs == "PFS3":       # (OFS/FFS partition notes have never been passed up)
+                    res.notes += [f"{pname}: {m}" for m in pres.notes]
                 if not res.volume and pres.volume:
                     res.volume = pres.volume
             res.info["partitions"] = parts
@@ -363,6 +387,13 @@ def read_hdf(path_or_data) -> ContainerResult:
     # No RDB: try a bare partition image (common for emulator HDFs)
     res.info["layout"] = "single partition"
     first = raw.read_block(0)
+    if pfs3.is_pfs(first):
+        try:
+            read_pfs3_blkdev(raw, res)
+        except Exception as ex:
+            res.fs = "PFS3"
+            res.problems.append(f"filesystem unreadable: {ex}")
+        return res
     if first[:3] != b"DOS":
         res.warnings.append("not an AmigaDOS hard disk image (no RDB, no DOS partition)")
         return res
