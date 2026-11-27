@@ -134,7 +134,7 @@ class WhdFolderTest(unittest.TestCase):
                 got = {fe.path: fe.read() for fe in res.files if not fe.is_dir}
                 self.assertEqual(got, {"Mappy/Mappy.slave": b"slave", "Mappy/mappy_ecs": bytes(range(256)) * 40,
                                        "Mappy/Data/level 1": b"one"})
-                cmd = emulator.whd_archive_command(["amiberry"], "A1200", "k.rom", lha)
+                cmd = emulator.whd_archive_command(["amiberry"], "k.rom", lha)
                 self.assertEqual(cmd[-2:], ["--autoload", lha])
                 with open(cmd[cmd.index("-f") + 1]) as f:
                     conf = f.read()
@@ -157,6 +157,22 @@ class WhdFolderTest(unittest.TestCase):
             finally:
                 emulator.PLAY_DIR = old
             cat.db.close()
+
+    def test_catalogued_archives_start_on_the_same_plain_amiga(self):
+        from turbocat import emulator
+        with tempfile.TemporaryDirectory() as t:
+            old = emulator.PLAY_DIR
+            emulator.PLAY_DIR = t
+            try:
+                cmd = emulator.command("amiberry", ["amiberry"], "A500", "k.rom", [], whdload="/g/Game.lha")
+            finally:
+                emulator.PLAY_DIR = old
+            self.assertEqual(cmd[-2:], ["--autoload", "/g/Game.lha"])
+            self.assertNotIn("--model", cmd)               # not built on Amiberry's default configuration
+            with open(cmd[cmd.index("-f") + 1]) as f:
+                conf = f.read()
+            self.assertIn("chipset=aga", conf)                 # the booter needs an A1200
+            self.assertNotIn("hardfile", conf)
 
     def test_the_archive(self):
         from turbocat import lhapack, readers

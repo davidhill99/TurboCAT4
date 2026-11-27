@@ -48,6 +48,12 @@ What changed in each release, newest first. Work not yet in a numbered release i
   TurboCAT's own, so nothing from Amiberry's default configuration (AmigaVision's disks) is
   mounted with it. A game that wants a Kickstart image in WHDLoad's Devs:Kickstarts asks for it,
   as it would from any archive, unless Amiberry's booter has one
+- **Fixed: a WHDLoad archive could start with Amiberry's own default hard disks mounted.** Play
+  gave Amiberry only an Amiga model, so it built on its default configuration: where that is
+  AmigaVision's (default.uae), AmigaVision's disks may have been mounted read-write next to the
+  game. Archives now start on a plain A1200 of TurboCAT's own with no drives, the same one the
+  folders above use. It is always an A1200 with Kickstart 3.1, because the booter's start-up
+  fails on Kickstart 1.3 ("Unknown command FAILAT"); WHDLoad sets the machine up for each game
 - **Fixed: a hard disk of many WHDLoad games was named after the first one on it.** AmigaVision
   showed as "1001 Stolen Ideas". A disk or folder holding slaves in more than one game folder is
   now catalogued as a collection, named after its file, with a note saying how many WHDLoad games

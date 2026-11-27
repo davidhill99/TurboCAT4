@@ -644,11 +644,12 @@ def whd_folder_copy(cat, mid, folder):
     return lhapack.pack(members, os.path.join(base, gotek.safe_name(top) + ".lha"))
 
 
-def whd_archive_command(base, model, rom, archive, display="window"):
-    """Amiberry booting a WHDLoad archive from a plain Amiga of TurboCAT's own (a configuration file
-    with no drives in it), so nothing of the emulator's own default configuration (AmigaVision's
-    disks, say) is mounted alongside."""
-    chipset, cpu, chip, slow, fast = WINUAE_MODELS.get(model, WINUAE_MODELS["A1200"])
+def whd_archive_command(base, rom, archive, display="window"):
+    """Amiberry booting a WHDLoad archive (one catalogued, or one TurboCAT made from a hard disk's
+    folder) from a plain Amiga of TurboCAT's own: a configuration file with no drives in it, so
+    nothing of the emulator's own default configuration (AmigaVision's disks, say) is mounted
+    alongside."""
+    chipset, cpu, chip, slow, fast = WINUAE_MODELS["A1200"]     # the booter needs Kickstart 3.1
     settings = [("use_gui", "no"), ("chipset", chipset), ("cpu_type", cpu), ("chipmem_size", chip),
                 ("bogomem_size", slow), ("fastmem_size", fast)]
     if rom:
@@ -886,14 +887,17 @@ def command(emulator, base, model, rom, files, whdload=None, mounts=(), display=
     fast_floppy: drives faster than a real Amiga's (Workbench started from a floppy takes over a
     minute at real speed; game loaders can mind, so only when asked)."""
     if emulator == "amiberry":
+        if whdload:
+            # Amiberry would otherwise build on its own default configuration, which may have hard
+            # disks in it (AmigaVision's, read-write); a WHDLoad game only needs a plain A1200
+            # (the booter's start-up needs Kickstart 3.1, so `rom` should be one)
+            return whd_archive_command(base, rom, whdload, display)
         cmd = list(base) + ["--model", model, "-G"]
         if rom:
             cmd += ["-r", rom]
         cmd += display_args(emulator, display)
         if model == "A1200":
             cmd += ["-s", f"fastmem_size={A1200_FAST_MB}"]
-        if whdload:
-            return cmd + ["--autoload", whdload]
         # An Amiga takes up to four floppy drives: a set of 2-4 disks goes in DF0:-DF3:, so a game
         # asking for disk 3 finds it in a drive; more than four are in the disk swapper as well.
         for i, f in enumerate(files[:DRIVES]):

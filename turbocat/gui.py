@@ -3686,7 +3686,8 @@ class PlayDialog(QDialog):
         else:
             self.files, self.whdload, skipped, names = emulator.disk_files(cat, ids)
         self.roms = emulator.find_kickstarts()
-        guess = "A1200" if self.hdf is not None or self.whd_folder else emulator.guess_model(names)
+        # Amiberry's WHDLoad booter needs Kickstart 3.1: an A1200
+        guess = "A1200" if self.hdf is not None or self.whdload else emulator.guess_model(names)
         # A disk with no boot block was opened from Workbench: start a Workbench disk first
         self.boots = True if self.whdload or not self.files else emulator.first_disk_boots(cat, ids)
         self.workbenches = emulator.find_workbenches(cat) if self.files and not self.whdload else []
@@ -3927,7 +3928,14 @@ class PlayDialog(QDialog):
 
     def _rom_text(self, *_):
         cfg = self._hdf_config()
-        self.model_box.setEnabled(cfg is None)
+        self.model_box.setEnabled(cfg is None and not self.whdload)
+        if self.whdload:
+            rom = self.roms.get("A1200")
+            self.rom_note.setText("Amiberry's WHDLoad booter starts its games on an A1200 (Kickstart 3.1), "
+                                  "whatever they were made for; WHDLoad sets the machine up for each game. "
+                                  + (f"Kickstart: {rom}" if rom else "No Kickstart 3.1 ROM was found; Help › "
+                                     "Check setup says where to get one."))
+            return
         if cfg:
             self.rom_note.setText(f"The Amiga is the one set up in {emulator.NAMES[self.emu_box.currentData()]}'s "
                                   f"configuration for this disk, {os.path.basename(cfg)} (its other drives "
@@ -3951,7 +3959,7 @@ class PlayDialog(QDialog):
         if self.whd_folder:
             try:
                 lha = emulator.whd_folder_copy(self.cat, self.ids[0], self.whd_folder)
-                emulator.launch(emulator.whd_archive_command(self.emulators[emu], mdl, self.roms.get(mdl),
+                emulator.launch(emulator.whd_archive_command(self.emulators[emu], self.roms.get("A1200"),
                                                              lha, display))
             except OSError as ex:
                 QMessageBox.warning(self, "Play in emulator", f"The game could not be started: {ex}")
