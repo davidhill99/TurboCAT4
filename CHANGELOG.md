@@ -54,6 +54,8 @@ What changed in each release, newest first. Work not yet in a numbered release i
   game. Archives now start on a plain A1200 of TurboCAT's own with no drives, the same one the
   folders above use. It is always an A1200 with Kickstart 3.1, because the booter's start-up
   fails on Kickstart 1.3 ("Unknown command FAILAT"); WHDLoad sets the machine up for each game
+- **New: search for an item by its number.** Typing 5535 or #5535 finds item #5535, even when it is
+  another version or a spare copy that the list keeps out of sight
 - **Fixed: a hard disk image was named after a disk found inside it.** AmigaVision showed as
   "242 (1993-08-01)(Virtual Dreams)", the TOSEC name of one demo disk among the 1,622 on it.
   Archives still take the name of the disks they hold; hard disk images and collections of

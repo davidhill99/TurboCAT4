@@ -57,5 +57,40 @@ class GoneTest(unittest.TestCase):
             cat.db.close()
 
 
+class NumberSearchTest(unittest.TestCase):
+    def test_an_item_is_found_by_its_number(self):
+        from unittest import mock
+        import qt_cleanup  # noqa: F401
+        from PySide6.QtWidgets import QApplication
+        from turbocat import gui
+        app = QApplication.instance() or QApplication([])
+        gui._pick_theme()
+        with tempfile.TemporaryDirectory() as t:
+            path = os.path.join(t, "cat.db")
+            cat = Catalogue(path)
+            for n, name in ((7, "Agony.adf"), (42, "Zool.adf")):
+                cat.add_media({"source": f"/games/{name}", "kind": "adf", "status": "ok", "sha1": str(n) * 40,
+                               "volume": name[:-4], "files": []}, number=n)
+            cat.commit()
+            cat.db.close()
+            with mock.patch.object(gui.QTimer, "singleShot"):
+                w = gui.MainWindow(path)
+            if getattr(w, "loader", None) is not None:
+                w.loader.wait(5000)
+            app.processEvents()
+            for text in ("42", "#42", "#0042"):
+                w.search.edit.setText(text)
+                w.run_search()
+                self.assertEqual([it.number for it in w.model_pool], [42], text)
+                self.assertEqual(w.model_pool[0].found, "item #0042")
+            w.search.edit.setText("zool")
+            w.run_search()
+            self.assertEqual([it.number for it in w.model_pool], [42])
+            w.worker = None
+            w.cat.db.close()
+            w.deleteLater()
+            app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1027,7 +1027,7 @@ class SearchBox(QFrame):
         ico.setFixedSize(32, 32)
         self.edit = QLineEdit()
         self.edit.setObjectName("searchEdit")
-        self.edit.setPlaceholderText("Search files, disk names, WHDLoad games and text found on disks…")
+        self.edit.setPlaceholderText("Search files, disk names, WHDLoad games, text found on disks, or a #number…")
         self.edit.setClearButtonEnabled(True)
         self.edit.setAccessibleName("Search the catalogue")
         self.edit.setFont(ui_font(16))
@@ -8090,9 +8090,16 @@ class MainWindow(QMainWindow):
         else:
             hits = self.cat.search_items(text)
             words = search_words(text)
+            # "5535" or "#5535" also finds item #5535 (a version or spare copy too, kept out of sight)
+            num = re.fullmatch(r"#?0*(\d{1,7})", text)
+            number = int(num.group(1)) if num else None
             shown = []
             for it in self.all_items:
                 h = hits.get(it.id)
+                if h is None and number is not None and it.number == number:
+                    it.found = f"item #{number:04d}"
+                    shown.append(it)
+                    continue
                 if h is None:
                     # Disks identified by checksum are found by their proper name too.
                     if it.tosec_name and matches(words, it.tosec_name):
