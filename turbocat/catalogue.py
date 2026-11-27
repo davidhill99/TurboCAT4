@@ -43,6 +43,13 @@ CREATE TABLE IF NOT EXISTS files (
     path     TEXT, name TEXT, size INTEGER, date TEXT,
     comment  TEXT, protect TEXT, sha1 TEXT, is_dir INTEGER
 );
+-- what a hard disk's menu offers to start (AGS2 on AmigaVision): see ags.py
+CREATE TABLE IF NOT EXISTS disk_games (
+    id       INTEGER PRIMARY KEY,
+    media_id INTEGER REFERENCES media(id) ON DELETE CASCADE,
+    title TEXT, kind TEXT, name TEXT, quiet INTEGER, entry TEXT, picture TEXT, info TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_disk_games_media ON disk_games(media_id);
 CREATE INDEX IF NOT EXISTS ix_media_source ON media(source);
 CREATE INDEX IF NOT EXISTS ix_media_sha1   ON media(sha1);
 -- what is inside an archive: names to look up online (pictures, gameinfo) took a whole read
@@ -271,6 +278,8 @@ class Catalogue:
              rec.get("whd_name", ""), rec.get("whd_copy", ""), rec.get("whd_info", ""),
              sum(1 for f in rec.get("files", []) if not f["is_dir"]), time.time()))
         mid = cur.lastrowid
+        if "games" in rec:
+            self.set_disk_games(mid, rec["games"], commit=False)
         self.db.executemany(
             "INSERT INTO files (media_id,path,name,size,date,comment,protect,sha1,is_dir) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -281,6 +290,35 @@ class Catalogue:
 
     def commit(self):
         self.db.commit()
+
+    def set_disk_games(self, mid, games, commit=True):
+        """Keep what a hard disk's menu offers (ags.collect); info's "ags_games" says it was looked for."""
+        self.db.execute("DELETE FROM disk_games WHERE media_id=?", (mid,))
+        self.db.executemany(
+            "INSERT INTO disk_games (media_id,title,kind,name,quiet,entry,picture,info) VALUES (?,?,?,?,?,?,?,?)",
+            [(mid, g["title"], g["kind"], g["name"], int(g["quiet"]), g["entry"], g["picture"],
+              json.dumps(g["info"])) for g in games])
+        row = self.db.execute("SELECT info FROM media WHERE id=?", (mid,)).fetchone()
+        try:
+            info = json.loads(row["info"] or "{}")
+        except (ValueError, TypeError):
+            info = {}
+        info["ags_games"] = len(games)
+        self.db.execute("UPDATE media SET info=? WHERE id=?", (json.dumps(info, default=str), mid))
+        if commit:
+            self.db.commit()
+
+    def disk_games(self, mid):
+        """What a hard disk's menu offers, by title; None if it was never looked for."""
+        row = self.db.execute("SELECT info FROM media WHERE id=?", (mid,)).fetchone()
+        try:
+            if row is None or "ags_games" not in json.loads(row["info"] or "{}"):
+                return None
+        except ValueError:
+            return None
+        return [{"title": r["title"], "kind": r["kind"], "name": r["name"], "quiet": bool(r["quiet"]),
+                 "entry": r["entry"], "picture": r["picture"], "info": json.loads(r["info"] or "{}")}
+                for r in self.db.execute("SELECT * FROM disk_games WHERE media_id=? ORDER BY id", (mid,))]
 
     # ------------------------------------------------------------ reading
     def label(self, row):

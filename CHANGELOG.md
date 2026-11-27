@@ -26,6 +26,11 @@ What changed in each release, newest first. Work not yet in a numbered release i
   drives (AmigaVision's Saves disk, its Shared folder) as they are, and only the image swapped for
   TurboCAT's copy. Otherwise it is an A1200 with the image as its only hard disk. FS-UAE boots
   images too, without a configuration of its own
+- **New: the games on an AmigaVision (AGS2) hard disk are catalogued.** Each game, demo, disk
+  magazine and music disk its menu offers is kept with its full title, developer or group, year,
+  hardware, screenshot and WHDLoad folder: 4,572 on AmigaVision. A disk is read for them as it is
+  scanned; a disk catalogued before is read once more (read-only, about 6 seconds for
+  AmigaVision) the first time its list is wanted
 - **Fixed: a hard disk of many WHDLoad games was named after the first one on it.** AmigaVision
   showed as "1001 Stolen Ideas". A disk or folder holding slaves in more than one game folder is
   now catalogued as a collection, named after its file, with a note saying how many WHDLoad games

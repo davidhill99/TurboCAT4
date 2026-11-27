@@ -4,7 +4,7 @@ import hashlib
 import os
 import time
 
-from . import emulator, folders, music, readers, whdload
+from . import ags, emulator, folders, music, readers, whdload
 from .catalogue import BLANK_SHA1
 from .readers import detect, ContainerResult
 
@@ -66,6 +66,7 @@ def analyse_container(kind, data, name, source, depth, catalogue, parent_id, num
 
     files, inner = [], []
     slaves = []                       # WHDLoad slaves found: one game, or a collection of them
+    menu = {}                         # AGS2 menu files: what the disk offers to start (ags.py)
     unreadable = 0
     kept = 0
     total_size = sum(fe.size or 0 for fe in res.files if not fe.is_dir) or 1
@@ -95,6 +96,8 @@ def analyse_container(kind, data, name, source, depth, catalogue, parent_id, num
         if content is None:
             continue
         lname = fe.path.lower()
+        if "ags2/" in lname and ags.wanted(fe.path):
+            menu[fe.path] = content[:ags.MAX_TEXT]
         if lname.endswith(".slave"):
             slave = whdload.parse_slave(content)
             if slave:
@@ -129,6 +132,7 @@ def analyse_container(kind, data, name, source, depth, catalogue, parent_id, num
             res.info.pop(k, None)
         res.info["whd_games"] = len(games)
 
+    games = ags.collect(menu, [f["path"] for f in files]) if menu else []
     whole = data if data is not None else None
     rec = {
         "source": source, "inner_path": name if parent_id else "",
@@ -142,6 +146,8 @@ def analyse_container(kind, data, name, source, depth, catalogue, parent_id, num
         "whd_name": res.info.get("whd_name", ""), "whd_copy": res.info.get("whd_copy", ""),
         "whd_info": res.info.get("whd_info", ""),
     }
+    if games:
+        rec["games"] = games
     if path_on_disk and parent_id is None:
         st = os.stat(path_on_disk)
         rec["mtime"] = st.st_mtime
