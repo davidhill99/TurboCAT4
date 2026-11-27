@@ -54,6 +54,14 @@ What changed in each release, newest first. Work not yet in a numbered release i
   game. Archives now start on a plain A1200 of TurboCAT's own with no drives, the same one the
   folders above use. It is always an A1200 with Kickstart 3.1, because the booter's start-up
   fails on Kickstart 1.3 ("Unknown command FAILAT"); WHDLoad sets the machine up for each game
+- **Fixed: a hard disk image was named after a disk found inside it.** AmigaVision showed as
+  "242 (1993-08-01)(Virtual Dreams)", the TOSEC name of one demo disk among the 1,622 on it.
+  Archives still take the name of the disks they hold; hard disk images and collections of
+  WHDLoad games are only named for themselves
+- **Fixed: an item whose file had gone showed as if it were there.** One catalogued before its
+  folder was renamed (Harddrives to HardDrives) showed its old, empty listing with nothing to
+  say why. Its details now say the file isn't there any more, and Recheck takes it out of the
+  catalogue (before, Recheck left it, as its folder had gone too); Rescan finds it in its new place
 - **Fixed: a hard disk of many WHDLoad games was named after the first one on it.** AmigaVision
   showed as "1001 Stolen Ideas". A disk or folder holding slaves in more than one game folder is
   now catalogued as a collection, named after its file, with a note saying how many WHDLoad games

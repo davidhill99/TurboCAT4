@@ -2805,6 +2805,12 @@ class DetailsPanel(QFrame):
                 "warn", "warning", f"<b>Doesn't match the collection list</b> — {_esc(item.verified[1])} "
                 "lists a file of this name with different contents. This copy may be damaged, "
                 "or a different version."))
+        if not m["parent_id"] and not os.path.exists(m["source"]):
+            self._add_note(Note(
+                "warn", "warning", "<b>This file isn't there any more</b> — what is shown is from when it "
+                "was last looked at.",
+                [_breakable(m["source"]), "If it was moved or its folder renamed, a Rescan finds "
+                 "it in its new place and takes this out; Recheck takes this out on its own."]), prio=0)
         if m["whd_name"]:
             lines = [x for x in (m["whd_copy"], m["whd_info"]) if x]
             self._add_note(Note("accent", "game", f"<b>WHDLoad game:</b> {_esc(m['whd_name'])}",

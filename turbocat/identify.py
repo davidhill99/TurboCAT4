@@ -240,6 +240,8 @@ def identify(rows_by_top, lists=()):
     out = {}
     for top, rows in rows_by_top.items():
         found = []
+        if rows and _collection(rows[0]):
+            rows = rows[:1]              # a hard disk of hundreds of disks isn't the first one known
         for r in rows:
             sha = (r["sha1"] or "").lower()
             if not sha:
@@ -259,6 +261,17 @@ def identify(rows_by_top, lists=()):
         if found:
             out[top] = (several_disks(found[0][0], [f[0] for f in found]),) + found[0][1:]
     return out
+
+
+def _collection(row):
+    """A hard disk image, or a folder of many WHDLoad games: named for itself, never after a disk
+    found inside it (AmigaVision showed as "242", a demo disk among its 1,622)."""
+    try:
+        if row["kind"] == "hdf":
+            return True
+        return json.loads(row["info"] or "{}").get("whd_games", 0) > 1
+    except (ValueError, TypeError, IndexError, KeyError):     # a row without them
+        return False
 
 
 def several_disks(first, names):

@@ -506,12 +506,15 @@ class Catalogue:
                 out.append((r["id"], r["source"], why))
         return out
 
-    def remove_missing(self, roots):
+    def remove_missing(self, roots, only=None):
         """Drop items whose file has gone, but only under roots that still exist
-        (so an unplugged drive or unmounted share doesn't empty the catalogue)."""
+        (so an unplugged drive or unmounted share doesn't empty the catalogue). only: just these
+        files (by path), if given."""
         live = [r for r in roots if os.path.exists(r)]
         gone = []
         for r in self.db.execute("SELECT id, number, source FROM media WHERE parent_id IS NULL"):
+            if only is not None and r["source"] not in only:
+                continue
             if not os.path.exists(r["source"]) and any(self._within(r["source"], x) for x in live):
                 gone.append(r)
         for r in gone:

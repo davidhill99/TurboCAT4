@@ -206,6 +206,9 @@ def recheck(files, catalogue, progress=print, step=None, confirm_big=None):
     summary = scan(folders, catalogue, progress=progress, step=step, confirm_big=confirm_big,
                    shallow=True, add_roots=False, force=set(files))
     summary["removed"] = catalogue.remove_missing(folders)
+    # A chosen file whose folder has gone too (renamed, say): taken out if it was under a folder
+    # that is scanned and still there, as a full rescan would.
+    summary["removed"] += catalogue.remove_missing(catalogue.scan_roots(), only=set(files))
     summary["roots"] = folders
     return summary
 
