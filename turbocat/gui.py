@@ -7628,6 +7628,8 @@ class MainWindow(QMainWindow):
         self.pic_worker = None
         self.pic_refresh.stop()
         self.act_online.setEnabled(True)
+        if not self.closing:
+            self._fill_counts()        # skipped by reload() while the search ran: catch up now
 
     def _refresh_pictures(self):
         """While the picture search runs: show the pictures and icons it has found so far, in

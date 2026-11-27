@@ -30,6 +30,10 @@ What changed in each release, newest first. Work not yet in a numbered release i
   showed as "1001 Stolen Ideas". A disk or folder holding slaves in more than one game folder is
   now catalogued as a collection, named after its file, with a note saying how many WHDLoad games
   it holds (4,256 on AmigaVision). Catalogues made before are put right when TurboCAT opens them
+- **Fixed: "… files on them" in the heading didn't go up after a scan.** A scan that finished
+  while the picture search was running left the old number there until TurboCAT was started
+  again (after the AmigaVision disk, 365,000 files short). It is counted again when the picture
+  search ends
 
 ## 4.0.0-beta.2 — big collections (15 November 2026)
 

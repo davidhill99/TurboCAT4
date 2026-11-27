@@ -65,6 +65,15 @@ class LiveReloadTest(unittest.TestCase):
             self._wait()
         shown.assert_not_called()
 
+    def test_the_file_count_catches_up_when_the_picture_search_ends(self):
+        # A scan finishing while the picture search runs doesn't recount the files (reload skips
+        # it then); the heading kept the old count until TurboCAT was started again.
+        self.w.pic_worker = mock.Mock()
+        with mock.patch.object(self.w.cat, "stats", return_value={"files": 707103}):
+            self.w._pic_finished()
+        self.assertEqual(self.w.files_total, 707103)
+        self.assertIsNone(self.w.pic_worker)
+
 
 if __name__ == "__main__":
     unittest.main()
