@@ -40,6 +40,14 @@ What changed in each release, newest first. Work not yet in a numbered release i
   AmigaVision reads at start-up for the one thing to start. It needs the emulator's own
   configuration for the disk (Amiberry's default.uae for AmigaVision), so only Amiberry and WinUAE
   offer it
+- **New: start a WHDLoad game folder on a hard disk image.** The details pane's list also has the
+  WHDLoad folders on the disk that its menu doesn't offer (25 on AmigaVision), or every WHDLoad
+  folder on a disk with no AGS2 menu. Double-click one and TurboCAT reads that folder out of the
+  image (only reading it), packs it into an archive in its play folder, and starts it with
+  Amiberry's WHDLoad booter, which boots archives but not folders. That Amiga is a plain one of
+  TurboCAT's own, so nothing from Amiberry's default configuration (AmigaVision's disks) is
+  mounted with it. A game that wants a Kickstart image in WHDLoad's Devs:Kickstarts asks for it,
+  as it would from any archive, unless Amiberry's booter has one
 - **Fixed: a hard disk of many WHDLoad games was named after the first one on it.** AmigaVision
   showed as "1001 Stolen Ideas". A disk or folder holding slaves in more than one game folder is
   now catalogued as a collection, named after its file, with a note saying how many WHDLoad games

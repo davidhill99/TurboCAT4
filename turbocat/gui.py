@@ -1905,7 +1905,8 @@ RECHECK_TIP = ("Look again at just this (for a set, all its disks) and the folde
 class DiskGamesModel(QAbstractTableModel):
     """What a hard disk's AGS2 menu offers (ags.py): its title, then what it is and its year (the
     rest is in its tooltip, and found by the search)."""
-    KINDS = {"Game": "", "Demo": "Demo", "DiskMag": "Disk mag", "MusicDisk": "Music disk"}
+    KINDS = {"Game": "", "Demo": "Demo", "DiskMag": "Disk mag", "MusicDisk": "Music disk",
+             "WHDLoad": "WHDLoad folder"}
 
     def __init__(self):
         super().__init__()
@@ -2812,9 +2813,9 @@ class DetailsPanel(QFrame):
             hd = kind in emulator.HDF_KINDS
             self._add_note(Note("accent", "game", f"<b>{_j(m['info'], {})['whd_games']:,} WHDLoad games</b> "
                                 f"on this {'hard disk' if hd else 'folder'}",
-                                (["Play starts the whole disk, with its menu; double-click one of its "
-                                  "games below to start just that one."] if _j(m["info"], {}).get("ags_games")
-                                 else ["Play starts the whole disk."]) if hd else []))
+                                [("Play starts the whole disk, with its menu" if _j(m["info"], {}).get("ags_games")
+                                  else "Play starts the whole disk") + "; double-click one of its games "
+                                 "below to start just that one."] if hd else []))
 
         if item.repaired:
             made = repair.log_for(item.sha1)
@@ -3015,12 +3016,16 @@ class DetailsPanel(QFrame):
                 self.games_reader.done.connect(self._games_read)
                 self.games_reader.start()
             reading = bool(job)
+        if not m["parent_id"] and m["kind"] in emulator.HDF_KINDS and not reading:
+            games = games + ags.whd_folders(self.cat, mid, games)
         if mid != self.games_mid:
             self.games_filter.clear()
         self.games_mid = mid
         self.games_model.set_games(games)
         n = len(games)
-        word = "GAMES" if all(g["kind"] == "Game" for g in games) else "GAMES AND DEMOS"
+        kinds = {g["kind"] for g in games}
+        word = ("WHDLOAD GAMES" if kinds == {"WHDLoad"} else "GAMES" if kinds <= {"Game", "WHDLoad"}
+                else "GAMES AND DEMOS")
         self.games_label.setText(f"{word} ON THIS DISK · {n:,} · DOUBLE-CLICK TO PLAY" if n
                                  else "GAMES ON THIS DISK")
         self.games_note.setText("Reading the list of games from the disk…" if reading else "")
@@ -3664,11 +3669,16 @@ class PlayDialog(QDialog):
         super().__init__(parent)
         self.cat, self.emulators = cat, emulators
         self.game = game             # one entry of a hard disk's AGS2 menu (ags.py), started at boot
+        self.ids = list(ids)
         self.setObjectName("dialog")
         self.setWindowTitle("Play in emulator")
         self.setMinimumWidth(600)
         self.hdf, self.hdf_ok = emulator.hard_disk(cat, ids), False
-        if self.hdf is not None:
+        self.whd_folder = None       # a WHDLoad folder on that disk, started by Amiberry's booter
+        if game is not None and game["kind"] == "WHDLoad" and self.hdf is not None:
+            self.whd_folder, self.hdf = game["name"], None
+            self.files, self.whdload, skipped, names = [], game["name"], [], [game["title"]]
+        elif self.hdf is not None:
             self.files, self.whdload, skipped = [], None, []
             names = [os.path.basename(self.hdf["source"])]
             self.hdf_configs = {e: emulator.configs_for(e, self.hdf["source"]) for e in ("amiberry", "winuae")
@@ -3676,7 +3686,7 @@ class PlayDialog(QDialog):
         else:
             self.files, self.whdload, skipped, names = emulator.disk_files(cat, ids)
         self.roms = emulator.find_kickstarts()
-        guess = "A1200" if self.hdf is not None else emulator.guess_model(names)
+        guess = "A1200" if self.hdf is not None or self.whd_folder else emulator.guess_model(names)
         # A disk with no boot block was opened from Workbench: start a Workbench disk first
         self.boots = True if self.whdload or not self.files else emulator.first_disk_boots(cat, ids)
         self.workbenches = emulator.find_workbenches(cat) if self.files and not self.whdload else []
@@ -3807,7 +3817,7 @@ class PlayDialog(QDialog):
         self.go.setObjectName("primary")
         self.go.setDefault(True)
         self.go.clicked.connect(self.start)
-        self.go.setEnabled(bool(self.files or self.whdload or self.hdf_ok))
+        self.go.setEnabled(bool(self.files or self.whdload or self.hdf_ok) and self.emu_box.count() > 0)
         for b in (cancel, self.go):
             b.setFont(ui_font(14, QFont.Weight.DemiBold))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -3831,6 +3841,9 @@ class PlayDialog(QDialog):
             info = _j(self.hdf["info"], {})
             if info.get("partitions"):
                 what += " (" + ", ".join(info["partitions"]) + ")"
+        elif self.whd_folder:
+            what = ("WHDLoad game folder, copied out of the hard disk image (which is only read) and "
+                    f"started by Amiberry's WHDLoad booter: {_esc(self.whd_folder)}")
         elif self.whdload:
             what = "WHDLoad game, started by Amiberry's WHDLoad booter"
         elif wb:
@@ -3934,6 +3947,16 @@ class PlayDialog(QDialog):
         self.cat.set_meta("emulator_display", display)
         if self.hdf is not None:
             self._start_hdf(emu, mdl, display)
+            return
+        if self.whd_folder:
+            try:
+                lha = emulator.whd_folder_copy(self.cat, self.ids[0], self.whd_folder)
+                emulator.launch(emulator.whd_archive_command(self.emulators[emu], mdl, self.roms.get(mdl),
+                                                             lha, display))
+            except OSError as ex:
+                QMessageBox.warning(self, "Play in emulator", f"The game could not be started: {ex}")
+                return
+            self.accept()
             return
         files = self.files
         if self.wb_check is not None and self.wb_check.isChecked():

@@ -618,6 +618,49 @@ def ags_boot(game):
     return folder
 
 
+WHD_COPY_DIR = "WHDLoad"            # in PLAY_DIR: a game folder from a hard disk image, as an archive
+
+
+def whd_folder_copy(cat, mid, folder):
+    """Copy one WHDLoad game folder (with everything in it) out of a catalogued hard disk image,
+    which is only read, into an archive in TurboCAT's play folder, for Amiberry's WHDLoad booter
+    (it boots archives, not folders). The last one made is replaced. Returns the archive's path."""
+    from . import ags, lhapack
+    m = cat.media_by_id(mid)
+    like = folder.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+    rows = cat.db.execute("SELECT path, is_dir FROM files WHERE media_id=? AND path LIKE ? ESCAPE '\\' "
+                          "ORDER BY id", (mid, like)).fetchall()
+    files = [r["path"] for r in rows if not r["is_dir"]]
+    data = ags.read_image(m["source"], files)
+    if not files or len(data) < len(files):
+        raise OSError(f"{len(files) - len(data)} of the {len(files)} files in {folder} couldn't be read "
+                      "from the image")
+    top = folder.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    members = [(top, None)] + [(f"{top}/{r['path'][len(folder) + 1:]}",
+                                None if r["is_dir"] else data[r["path"]]) for r in rows]
+    base = os.path.join(PLAY_DIR, WHD_COPY_DIR)
+    shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(base)
+    return lhapack.pack(members, os.path.join(base, gotek.safe_name(top) + ".lha"))
+
+
+def whd_archive_command(base, model, rom, archive, display="window"):
+    """Amiberry booting a WHDLoad archive from a plain Amiga of TurboCAT's own (a configuration file
+    with no drives in it), so nothing of the emulator's own default configuration (AmigaVision's
+    disks, say) is mounted alongside."""
+    chipset, cpu, chip, slow, fast = WINUAE_MODELS.get(model, WINUAE_MODELS["A1200"])
+    settings = [("use_gui", "no"), ("chipset", chipset), ("cpu_type", cpu), ("chipmem_size", chip),
+                ("bogomem_size", slow), ("fastmem_size", fast)]
+    if rom:
+        settings.append(("kickstart_rom_file", rom))
+    os.makedirs(PLAY_DIR, exist_ok=True)
+    cfg = os.path.join(PLAY_DIR, "turbocat-whdload.uae")
+    with open(cfg, "w", encoding="utf-8") as f:
+        f.write("; Written by TurboCAT for this start of Amiberry's WHDLoad booter\n")
+        f.writelines(f"{k}={v}\n" for k, v in settings)
+    return list(base) + ["-f", cfg, "-G"] + display_args("amiberry", display) + ["--autoload", archive]
+
+
 def hdf_config(cfg, hdf, use, read_only, extra=(), share=None):
     """A copy of the emulator configuration `cfg`, written to TurboCAT's play folder, with the
     hardfile `hdf` replaced by `use` (a copy, or the original read-only). Other drives in it are

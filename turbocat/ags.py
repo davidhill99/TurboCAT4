@@ -224,3 +224,29 @@ def load(cat, mid):
         return []
     cat.set_disk_games(mid, games)
     return games
+
+
+# ---------------------------------------------------------------- WHDLoad folders it doesn't list
+
+def whd_folders(cat, mid, games=()):
+    """WHDLoad game folders on a catalogued disk that its menu doesn't offer (all of them on a disk
+    with no AGS2 menu), as entries of kind "WHDLoad": started from a copy of the folder by the
+    emulator's own WHDLoad booter, not by the menu."""
+    listed = {g["info"].get("folder", "").strip("/").lower() for g in games} - {""}
+    slaves = {}
+    for (path,) in cat.db.execute(
+            "SELECT path FROM files WHERE media_id=? AND is_dir=0 AND lower(path) LIKE '%.slave'", (mid,)):
+        folder, _, name = path.rpartition("/")
+        low = folder.lower()
+        inside = low.split(":", 1)[-1]
+        if not folder or "/libs/" in f"/{inside}/":       # xfd's slaves aren't games
+            continue
+        parts = inside.split("/")
+        if any("/".join(parts[i:]) in listed for i in range(len(parts))):
+            continue
+        slaves.setdefault(folder, name)
+    out = [{"title": posixpath.basename(folder), "kind": "WHDLoad", "name": folder, "quiet": False,
+            "entry": "", "picture": "", "info": {"folder": folder, "slave": slave}}
+           for folder, slave in slaves.items()]
+    out.sort(key=lambda e: e["title"].lower())
+    return out
