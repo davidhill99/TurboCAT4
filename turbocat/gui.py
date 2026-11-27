@@ -22,7 +22,7 @@ from PySide6.QtCore import (QAbstractTableModel, QIODevice, QItemSelectionModel,
 from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon,
                            QAction, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut)
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QTreeView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
                                QFrame, QGridLayout, QLayout, QProgressDialog, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QRadioButton,
                                QButtonGroup, QHBoxLayout, QProgressBar,
@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QTableView, QToolTip, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetItem)
 
 from . import APP_NAME, CONTACT, DONATE, LICENCE, VERSION
-from . import aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, stats
+from . import ags, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, stats
 from .bootblock import best_title
 from .catalogue import Catalogue, matches, search_words
 from . import coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
@@ -1902,6 +1902,96 @@ RECHECK_TIP = ("Look again at just this (for a set, all its disks) and the folde
                "everything (Shift+F5)")
 
 
+class DiskGamesModel(QAbstractTableModel):
+    """What a hard disk's AGS2 menu offers (ags.py): its title, then what it is and its year (the
+    rest is in its tooltip, and found by the search)."""
+    KINDS = {"Game": "", "Demo": "Demo", "DiskMag": "Disk mag", "MusicDisk": "Music disk"}
+
+    def __init__(self):
+        super().__init__()
+        self.games = []
+
+    def set_games(self, games):
+        self.beginResetModel()
+        self.games = games
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.games)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 2
+
+    @classmethod
+    def kind_name(cls, g):
+        return cls.KINDS.get(g["kind"], g["kind"])
+
+    @classmethod
+    def facts(cls, g):
+        i = g["info"]
+        return " · ".join(x for x in (cls.kind_name(g), i.get("released", "")[:4]) if x)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid():
+            return None
+        g = self.games[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            return g["title"] if index.column() == 0 else self.facts(g)
+        if role == Qt.ItemDataRole.ForegroundRole and index.column() == 1:
+            return C["ink-muted"]
+        if role == Qt.ItemDataRole.ToolTipRole:
+            i = g["info"]
+            lines = [g["title"]] + [f"{k.capitalize()}: {i[k]}" for k in (
+                "developer", "group", "publisher", "released", "players", "language", "hardware", "country")
+                if i.get(k)]
+            if i.get("folder"):
+                lines.append(f"WHDLoad folder: {i['folder']}")
+            return "\n".join(lines)
+        if role == Qt.ItemDataRole.UserRole:
+            return g
+        if role == Qt.ItemDataRole.UserRole + 1:      # what the filter box looks in
+            i = g["info"]
+            return " ".join([g["title"], g["name"], self.kind_name(g),
+                             "disk magazine" if g["kind"] == "DiskMag" else ""] + [i.get(k, "") for k in (
+                "developer", "group", "publisher", "released", "hardware", "language", "country")])
+        return None
+
+
+class DiskGamesFilter(QSortFilterProxyModel):
+    """Every word typed must be found (in the title, maker, year, hardware...), as in the main search."""
+    def __init__(self):
+        super().__init__()
+        self.words = []
+
+    def set_text(self, text):
+        if hasattr(self, "beginFilterChange"):            # Qt 6.9 and later
+            self.beginFilterChange()
+            self.words = search_words(text)
+            self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        else:
+            self.words = search_words(text)
+            self.invalidateRowsFilter()
+
+    def filterAcceptsRow(self, row, parent):
+        if not self.words:
+            return True
+        text = self.sourceModel().index(row, 0, parent).data(Qt.ItemDataRole.UserRole + 1)
+        return matches(self.words, text)
+
+
+class DiskGamesReader(QThread):
+    """Reads a hard disk's AGS2 menu from the image (read-only), for catalogues made before the
+    menu was kept at scan time. Only reads: the panel stores what it found."""
+    done = Signal(int, object)
+
+    def __init__(self, mid, job):
+        super().__init__()
+        self.mid, self.job = mid, job
+
+    def run(self):
+        self.done.emit(self.mid, ags.read_menu(*self.job))
+
+
 class DetailsPanel(QFrame):
     """Everything about the selected item: the right-hand panel of the design."""
     FACTS = ["Name on the disk", "Status", "Contents", "Filesystem", "Bootblock", "Size", "Scanned"]
@@ -2011,6 +2101,39 @@ class DetailsPanel(QFrame):
             QDesktopServices.openUrl(QUrl(link)))
         ab.addWidget(self.about_text)
         self.about_box.hide()
+
+        # What a hard disk's AGS2 menu offers (AmigaVision): a list to search, not thousands of items
+        self.games_label = QLabel("GAMES ON THIS DISK")
+        self.games_label.setObjectName("section")
+        self.games_label.setFont(lf)
+        v.addWidget(self.games_label)
+        self.games_filter = QLineEdit()
+        self.games_filter.setPlaceholderText("Find a game, demo, developer or year on this disk…")
+        self.games_filter.setClearButtonEnabled(True)
+        self.games_filter.setAccessibleName("Search the games on this disk")
+        self.games_filter.setFont(ui_font(13))
+        v.addWidget(self.games_filter)
+        self.games_model = DiskGamesModel()
+        self.games_proxy = DiskGamesFilter()
+        self.games_proxy.setSourceModel(self.games_model)
+        self.games_filter.textChanged.connect(self._filter_games)
+        self.games = QTreeView()
+        self.games.setObjectName("diskGames")
+        self.games.setModel(self.games_proxy)
+        self.games.setHeaderHidden(True)
+        self.games.setRootIsDecorated(False)
+        self.games.setUniformRowHeights(True)
+        self.games.setFont(ui_font(13))
+        self.games.setAllColumnsShowFocus(True)
+        gh = self.games.header()
+        gh.setStretchLastSection(False)
+        gh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        gh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        v.addWidget(self.games)
+        self.games_note = _wrap_label("", ui_font(12), "muted")
+        v.addWidget(self.games_note)
+        self.games_reader = None     # reading a list from an image catalogued before lists were kept
+        self.games_mid = None        # whose list is shown
 
         self.music_label = QLabel("MUSIC")
         self.music_label.setObjectName("section")
@@ -2813,6 +2936,7 @@ class DetailsPanel(QFrame):
                 it.setForeground(0, C["ink-muted"])
                 self.tree.addTopLevelItem(it)
         self._fill_tunes(item)
+        self._fill_games(m)
         has_list = self.tree.topLevelItemCount() > 0
         self.contents_label.setVisible(has_list)
         self.tree.setVisible(has_list)
@@ -2871,6 +2995,59 @@ class DetailsPanel(QFrame):
             row_h = max(self.tunes.sizeHintForRow(0), 22)
             self.tunes.setFixedHeight(min(n, 10) * row_h + 10)
             self.tunes.setCurrentItem(self.tunes.topLevelItem(0))
+
+    def _fill_games(self, m):
+        """The games a hard disk's AGS2 menu offers. An image catalogued before the lists were kept
+        has its list read once, in the background."""
+        mid = m["id"]
+        games = self.cat.disk_games(mid) if not m["parent_id"] else []
+        reading = False
+        if games is None:
+            job = ags.unread(self.cat, mid)
+            games = self.cat.disk_games(mid) or []
+            if job and self.games_reader is None:
+                self.games_reader = DiskGamesReader(mid, job)
+                self.games_reader.done.connect(self._games_read)
+                self.games_reader.start()
+            reading = bool(job)
+        if mid != self.games_mid:
+            self.games_filter.clear()
+        self.games_mid = mid
+        self.games_model.set_games(games)
+        n = len(games)
+        word = "GAMES" if all(g["kind"] == "Game" for g in games) else "GAMES AND DEMOS"
+        self.games_label.setText(f"{word} ON THIS DISK · {n:,}" if n else "GAMES ON THIS DISK")
+        self.games_note.setText("Reading the list of games from the disk…" if reading else "")
+        for w in (self.games_label, self.games_note):
+            w.setVisible(bool(n) or reading)
+        for w in (self.games_filter, self.games):
+            w.setVisible(bool(n))
+        if n:
+            row_h = max(self.games.sizeHintForRow(0), 22)
+            self.games.setFixedHeight(min(n, 12) * row_h + 10)
+            self._filter_games(self.games_filter.text())
+
+    def _filter_games(self, text):
+        self.games_proxy.set_text(text)
+        shown, n = self.games_proxy.rowCount(), self.games_model.rowCount()
+        if self.games_note.text().startswith("Reading"):
+            return
+        self.games_note.setText(f"{shown:,} of {n:,} found" if text.strip() else "")
+        self.games_note.setVisible(bool(text.strip()))
+
+    def _games_read(self, mid, games):
+        self.games_reader = None
+        if games is not None:
+            self.cat.set_disk_games(mid, games)
+        m = self.cat.media_by_id(self.item_id) if self.item_id else None
+        if m is None:
+            return
+        if mid == self.item_id and games is None:
+            self.games_note.setText("The list of games couldn't be read: the image has gone "
+                                    "or changed since it was catalogued. Recheck it to read it again.")
+            self.games_note.show()
+        else:
+            self._fill_games(m)          # this list, or the next one waiting to be read
 
     def _fit_tree(self, max_rows=16):
         """Size the contents list to its rows (up to max_rows; it scrolls beyond that)."""
@@ -7763,6 +7940,8 @@ class MainWindow(QMainWindow):
         self.closing = True
         if self.live_loader is not None and self.live_loader.isRunning():
             self.live_loader.wait(30000)     # reading it while a scan runs (_live_reload)
+        if self.details.games_reader is not None:
+            self.details.games_reader.wait(30000)   # a hard disk's list of games (DiskGamesReader)
         self.player_bar.player.stop()
         if self.tv_timer.isActive() and self.worker is None and self.pic_worker is None:
             self.tv_timer.stop()             # favourites just changed: give TurboView them first

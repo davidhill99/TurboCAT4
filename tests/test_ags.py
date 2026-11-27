@@ -104,5 +104,50 @@ class AgsTest(unittest.TestCase):
             cat.db.close()
 
 
+class PanelTest(unittest.TestCase):
+    """The details pane lists the games, with a box to find one; a catalogue from before the lists
+    were kept reads it in the background."""
+    @classmethod
+    def setUpClass(cls):
+        import qt_cleanup  # noqa: F401
+        from PySide6.QtWidgets import QApplication
+        from turbocat import gui
+        cls.app = QApplication.instance() or QApplication([])
+        gui._pick_theme()
+        cls.gui = gui
+
+    def test_the_list_and_its_search(self):
+        with tempfile.TemporaryDirectory() as t:
+            with open(os.path.join(t, "Vision.hdf"), "wb") as f:
+                f.write(build(menu_tree(), volume="Amiga"))
+            cat = Catalogue(os.path.join(t, "c.db"))
+            scanner.scan([t], cat, progress=None)
+            mid = cat.db.execute("SELECT id FROM media WHERE kind='hdf'").fetchone()[0]
+            cat.db.execute("DELETE FROM disk_games")
+            cat.db.execute("UPDATE media SET info='{}' WHERE id=?", (mid,))
+            cat.commit()
+            panel = self.gui.DetailsPanel(cat, lambda n: None)
+            item = next(i for i in self.gui.load_items(cat) if i.id == mid)
+            panel.show_item(item)
+            self.assertTrue(panel.games_note.text().startswith("Reading"))
+            panel.games_reader.wait(10000)
+            self.app.processEvents()
+            self.assertIsNone(panel.games_reader)
+            self.assertEqual(len(cat.disk_games(mid)), 3)          # kept for next time
+            self.assertEqual(panel.games_label.text(), "GAMES AND DEMOS ON THIS DISK · 3")
+            self.assertFalse(panel.games.isHidden())
+            panel.games_filter.setText("art magic 1992")
+            self.assertEqual(panel.games_proxy.rowCount(), 1)
+            self.assertEqual(panel.games_proxy.index(0, 0).data(), "Agony")
+            self.assertEqual(panel.games_proxy.index(0, 1).data(), "1992")
+            self.assertEqual(panel.games_note.text(), "1 of 3 found")
+            panel.games_filter.setText("disk magazine")
+            self.assertEqual(panel.games_proxy.index(0, 0).data(), "Grapevine 4")
+            panel.show_item(item)                                   # the same item again: kept
+            self.assertEqual(panel.games_filter.text(), "disk magazine")
+            panel.deleteLater()
+            cat.db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

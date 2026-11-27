@@ -185,26 +185,42 @@ def read_image(hdf, paths):
     return out
 
 
-def load(cat, mid):
-    """The AGS2 entries of a catalogued hard disk image. Catalogues from before they were collected
-    at scan time read them from the image once (read-only) and keep them. An image that has gone
-    or changed since it was catalogued gives [] and is tried again next time."""
-    got = cat.disk_games(mid)
-    if got is not None:
-        return got
+def unread(cat, mid):
+    """What to read from the image when its list isn't known yet: (path, size, mtime, wanted paths,
+    every AGS2 path), else None. A disk with no AGS2 menu is recorded as having none."""
+    if cat.disk_games(mid) is not None:
+        return None
     m = cat.media_by_id(mid)
     paths = [r[0] for r in cat.db.execute(
         "SELECT path FROM files WHERE media_id=? AND is_dir=0 AND path LIKE '%AGS2/%'", (mid,))]
     want = [p for p in paths if wanted(p)]
     if not (want and m and m["kind"] == "hdf" and not m["parent_id"]):
         cat.set_disk_games(mid, [])
-        return []
+        return None
+    return m["source"], m["size"], m["mtime"], want, paths
+
+
+def read_menu(source, size, mtime, want, paths):
+    """The list, read from the image (read-only); None if it has gone or changed since it was
+    catalogued (so it is tried again another time). Safe to run in the background."""
     try:
-        st = os.stat(m["source"])
-        if (m["size"], m["mtime"]) != (st.st_size, st.st_mtime):
-            return []
-        games = collect(read_image(m["source"], want), paths)
+        st = os.stat(source)
+        if (size, mtime) != (st.st_size, st.st_mtime):
+            return None
+        return collect(read_image(source, want), paths)
     except Exception:
+        return None
+
+
+def load(cat, mid):
+    """The AGS2 entries of a catalogued hard disk image. Catalogues from before they were collected
+    at scan time read them from the image once (read-only) and keep them. An image that has gone
+    or changed since it was catalogued gives [] and is tried again next time."""
+    job = unread(cat, mid)
+    if job is None:
+        return cat.disk_games(mid) or []
+    games = read_menu(*job)
+    if games is None:
         return []
     cat.set_disk_games(mid, games)
     return games
