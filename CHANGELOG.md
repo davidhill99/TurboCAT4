@@ -7,6 +7,10 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **New: an Add to favourites button on the player.** The tune that's playing can be starred
+  straight from the player bar, for example a module on an ADF, without finding it in the Tunes
+  list first. The button shows whether the tune is already a favourite, and a second click
+  removes it. Ctrl+D in Tunes keeps the button in step
 - **New: hard disk images with PFS3 partitions are catalogued.** PFS3 (DosType PFS\1, PFS\2,
   PFS\3 or PDS\3) is what AmigaVision, ClassicWB and most big WHDLoad set-ups use, and until now
   such a partition only got the warning "filesystem 'PFS\x01' is not supported yet" and no files.

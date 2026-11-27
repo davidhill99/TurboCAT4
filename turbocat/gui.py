@@ -3548,7 +3548,11 @@ class PlayerBar(QFrame):
         self.pause_btn = QPushButton("Pause")
         self.next_btn = QPushButton("Next")
         self.stop_btn = QPushButton("Stop")
-        for b in (self.pause_btn, self.next_btn, self.stop_btn):
+        self.fav_btn = QPushButton()
+        self.fav_btn.setToolTip("Star this tune, so it shows under Favourites in Tunes and in TurboView")
+        self.on_favourite = None     # star / unstar the tune playing (set by the window)
+        self.fav_btn.clicked.connect(self._favourite)
+        for b in (self.fav_btn, self.pause_btn, self.next_btn, self.stop_btn):
             b.setObjectName("small")
             b.setFont(ui_font(13, QFont.Weight.DemiBold))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -3559,6 +3563,7 @@ class PlayerBar(QFrame):
         h.addWidget(self.what, 1)
         h.addWidget(self.bar)
         h.addWidget(self.time)
+        h.addWidget(self.fav_btn)
         h.addWidget(self.pause_btn)
         h.addWidget(self.next_btn)
         h.addWidget(self.stop_btn)
@@ -3602,8 +3607,27 @@ class PlayerBar(QFrame):
         self.what.setToolTip(r["shown"])
         self.pause_btn.setText("Pause")
         self.next_btn.setEnabled(len(self.playlist) > 1)
+        self.show_star()
         self.timer.start()
         self._tick()
+
+    def current(self):
+        """The music row of the tune playing (or last played), else None."""
+        return self.playlist[self.index] if self.playlist else None
+
+    def show_star(self):
+        r = self.current()
+        self.fav_btn.setVisible(r is not None)
+        if r is None:
+            return
+        on = favs.tune_key(r) in favs.load(self.cat)
+        self.fav_btn.setIcon(QIcon(icon("star" if on else "star-off", 16)))
+        self.fav_btn.setText("Favourite" if on else "Add to favourites")
+
+    def _favourite(self):
+        r = self.current()
+        if r is not None and self.on_favourite:
+            self.on_favourite(r)
 
     def _tick(self):
         pos = min(self.player.position(), self.duration or 0)
@@ -5874,6 +5898,7 @@ class MainWindow(QMainWindow):
         v.addWidget(lw, 1)
 
         self.player_bar = PlayerBar(self.cat)
+        self.player_bar.on_favourite = lambda r: self._star_tunes([r])
         v.addWidget(self.player_bar)
 
         # Status line
@@ -6352,13 +6377,14 @@ class MainWindow(QMainWindow):
 
     def _star_tunes(self, tunes):
         keys = {favs.tune_key(r) for r in tunes}
-        on = not keys <= self.tune_model.starred
+        on = not keys <= favs.load(self.cat)       # the Tunes list may not have been opened yet
         favs.set_favourite(self.cat, keys, on)
         self.tune_model.starred = {k for k in favs.load(self.cat) if k[0] == "tune"}
         if self.fav_tunes_btn.isChecked():
             self._fill_tunes(self.search.edit.text().strip())
         else:
             self.tune_model.refresh()
+        self.player_bar.show_star()
         self.result_label.setText(("Added to" if on else "Removed from") + " favourite tunes: "
                                   + TuneModel.title(tunes[0]))
         self.tv_timer.start()

@@ -43,5 +43,38 @@ class FavouritesTest(unittest.TestCase):
         self.assertEqual(len(favourites.load(self.cat)), 1)
 
 
+class PlayerStarTest(unittest.TestCase):
+    def test_the_tune_playing_can_be_starred_from_the_player(self):
+        from unittest import mock
+        import qt_cleanup  # noqa: F401
+        from PySide6.QtWidgets import QApplication
+        from turbocat import gui
+        app = QApplication.instance() or QApplication([])
+        gui._pick_theme()
+        with tempfile.TemporaryDirectory() as t:
+            path = os.path.join(t, "cat.db")
+            Catalogue(path).db.close()
+            with mock.patch.object(gui.QTimer, "singleShot"):
+                w = gui.MainWindow(path)
+            if getattr(w, "loader", None) is not None:
+                w.loader.wait(5000)
+            app.processEvents()
+            bar = w.player_bar
+            row = {"key": "sha-a", "file": "mod.goremaster", "offset": 0, "title": "goremaster"}
+            bar.playlist, bar.index = [row], 0      # as if it were playing (no sound in a test)
+            bar.show_star()
+            self.assertEqual(bar.fav_btn.text(), "Add to favourites")
+            bar.fav_btn.click()
+            self.assertIn(favourites.tune_key(row), favourites.load(w.cat))
+            self.assertEqual(bar.fav_btn.text(), "Favourite")
+            bar.fav_btn.click()
+            self.assertNotIn(favourites.tune_key(row), favourites.load(w.cat))
+            self.assertEqual(bar.fav_btn.text(), "Add to favourites")
+            w.worker = None
+            w.cat.db.close()
+            w.deleteLater()
+            app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()
