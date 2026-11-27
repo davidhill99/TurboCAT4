@@ -591,10 +591,38 @@ def configs_for(emu, hdf, settings=None):
     return [cfg for _, cfg in found]
 
 
-def hdf_config(cfg, hdf, use, read_only, extra=()):
+AGS_BOOT_DIR = "AGS boot"          # in PLAY_DIR: mounted as MiSTer: to start one game (ags_boot)
+
+
+def ags_boot_name(game):
+    """What MiSTer:ags_boot holds to start this AGS2 entry (ags.collect). AmigaVision's ags-launch
+    runs AGS:RunQuiet/Game/<it> or AGS:RunQuiet/Demo/<it>; an entry with no RunQuiet script (a disk
+    magazine, a music disk) is reached from there by going up to AGS: ("//" is the parent twice)."""
+    if game["quiet"]:
+        return game["name"]
+    return f"//Run/{game['kind']}/{game['name']}"
+
+
+def ags_boot(game):
+    """Write the folder that starts `game` at boot: ags_boot, and nothing left from last time
+    (AmigaVision moves ags_boot away as it reads it, and writes ags_current while a game runs).
+    Returns the folder."""
+    folder = os.path.join(PLAY_DIR, AGS_BOOT_DIR)
+    os.makedirs(folder, exist_ok=True)
+    for name in os.listdir(folder):
+        p = os.path.join(folder, name)
+        if os.path.isfile(p):
+            os.remove(p)
+    with open(os.path.join(folder, "ags_boot"), "w", encoding="latin-1", errors="replace") as f:
+        f.write(ags_boot_name(game) + "\n")
+    return folder
+
+
+def hdf_config(cfg, hdf, use, read_only, extra=(), share=None):
     """A copy of the emulator configuration `cfg`, written to TurboCAT's play folder, with the
     hardfile `hdf` replaced by `use` (a copy, or the original read-only). Other drives in it are
-    kept as they are. extra: more (key, value) settings at the end. Returns the new file's path."""
+    kept as they are. extra: more (key, value) settings at the end. share: (volume name, host
+    folder) to mount as one more drive, e.g. ("MiSTer", ags_boot(game)). Returns the new file's path."""
     settings = amiberry_settings()
     cfg_dir = os.path.dirname(cfg)
     with open(cfg, encoding="utf-8", errors="replace") as f:
@@ -618,6 +646,12 @@ def hdf_config(cfg, hdf, use, read_only, extra=()):
             continue                       # start straight away, as Play always does
         out.append(line)
     out.append("use_gui=no")
+    if share:
+        vol, folder = share
+        used = [int(m.group(1)) for m in (re.match(r"\s*uaehf(\d+)\s*=", x) for x in lines) if m]
+        n = max(used, default=-1) + 1
+        mount = f"rw,{vol.upper()}:{vol}:{folder},-128"
+        out += [f"filesystem2={mount}", f"uaehf{n}=dir,{mount}"]
     out += [f"{k}={v}" for k, v in extra]
     os.makedirs(PLAY_DIR, exist_ok=True)
     stem = os.path.splitext(os.path.basename(cfg))[0]

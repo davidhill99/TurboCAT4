@@ -2129,6 +2129,9 @@ class DetailsPanel(QFrame):
         gh.setStretchLastSection(False)
         gh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         gh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.games.setToolTip("Double-click a game (or select it and press Enter) to start just that one")
+        self.on_play_game = None     # start one of them (set by the window)
+        self.games.activated.connect(self._play_game)
         v.addWidget(self.games)
         self.games_note = _wrap_label("", ui_font(12), "muted")
         v.addWidget(self.games_note)
@@ -2809,7 +2812,9 @@ class DetailsPanel(QFrame):
             hd = kind in emulator.HDF_KINDS
             self._add_note(Note("accent", "game", f"<b>{_j(m['info'], {})['whd_games']:,} WHDLoad games</b> "
                                 f"on this {'hard disk' if hd else 'folder'}",
-                                ["Play starts the whole disk."] if hd else []))
+                                (["Play starts the whole disk, with its menu; double-click one of its "
+                                  "games below to start just that one."] if _j(m["info"], {}).get("ags_games")
+                                 else ["Play starts the whole disk."]) if hd else []))
 
         if item.repaired:
             made = repair.log_for(item.sha1)
@@ -3016,7 +3021,8 @@ class DetailsPanel(QFrame):
         self.games_model.set_games(games)
         n = len(games)
         word = "GAMES" if all(g["kind"] == "Game" for g in games) else "GAMES AND DEMOS"
-        self.games_label.setText(f"{word} ON THIS DISK · {n:,}" if n else "GAMES ON THIS DISK")
+        self.games_label.setText(f"{word} ON THIS DISK · {n:,} · DOUBLE-CLICK TO PLAY" if n
+                                 else "GAMES ON THIS DISK")
         self.games_note.setText("Reading the list of games from the disk…" if reading else "")
         for w in (self.games_label, self.games_note):
             w.setVisible(bool(n) or reading)
@@ -3026,6 +3032,11 @@ class DetailsPanel(QFrame):
             row_h = max(self.games.sizeHintForRow(0), 22)
             self.games.setFixedHeight(min(n, 12) * row_h + 10)
             self._filter_games(self.games_filter.text())
+
+    def _play_game(self, index):
+        g = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
+        if g is not None and self.on_play_game and self.games_mid:
+            self.on_play_game(self.games_mid, g)
 
     def _filter_games(self, text):
         self.games_proxy.set_text(text)
@@ -3649,9 +3660,10 @@ def _has_disks(cat):
 class PlayDialog(QDialog):
     """Confirm what will be started, and in which emulator and Amiga, then start it."""
 
-    def __init__(self, parent, cat, ids, emulators):
+    def __init__(self, parent, cat, ids, emulators, game=None):
         super().__init__(parent)
         self.cat, self.emulators = cat, emulators
+        self.game = game             # one entry of a hard disk's AGS2 menu (ags.py), started at boot
         self.setObjectName("dialog")
         self.setWindowTitle("Play in emulator")
         self.setMinimumWidth(600)
@@ -3673,7 +3685,8 @@ class PlayDialog(QDialog):
         v.setContentsMargins(24, 22, 24, 20)
         v.setSpacing(12)
         title = names[0] if names else "Nothing to play"
-        head = QLabel(_esc(re.split(r"\s*[\(\[]", title, maxsplit=1)[0]) if names else title)
+        head = QLabel(_esc(game["title"]) if game else
+                      _esc(re.split(r"\s*[\(\[]", title, maxsplit=1)[0]) if names else title)
         head.setFont(ui_font(20, QFont.Weight.Bold))
         v.addWidget(head)
         self.what = _wrap_label("", ui_font(13), "muted")
@@ -3738,6 +3751,17 @@ class PlayDialog(QDialog):
             for j in reversed(range(self.emu_box.count())):
                 if j != i:
                     self.emu_box.removeItem(j)
+        if self.game is not None and self.hdf is not None:
+            # AGS2 needs the rest of the Amiga its configuration sets up (AmigaVision's Data: drive)
+            for j in reversed(range(self.emu_box.count())):
+                if not self.hdf_configs.get(self.emu_box.itemData(j)):
+                    self.emu_box.removeItem(j)
+            if not self.emu_box.count():
+                self.hdf_ok = False
+                v.addWidget(_wrap_label(
+                    "Starting one game needs the emulator's own configuration for this disk (for "
+                    "AmigaVision, its default.uae in Amiberry), and neither Amiberry nor WinUAE has one "
+                    "for it. Play on the disk itself starts it with its menu.", ui_font(12), "muted"))
         self.emu_box.setCurrentIndex(max(0, self.emu_box.findData(last)))
         grid.addWidget(self.emu_box, 0, 1)
         grid.addWidget(QLabel("Amiga"), 1, 0)
@@ -3799,7 +3823,10 @@ class PlayDialog(QDialog):
     def _wb_changed(self, *_):
         files = self._drive_files()
         wb = files[:1] == ["(Workbench)"]
-        if self.hdf is not None:
+        if self.hdf is not None and self.game is not None:
+            what = (f"{DiskGamesModel.kind_name(self.game) or 'Game'} on {_esc(os.path.basename(self.hdf['source']))}, "
+                    "started straight away by its AGS2 menu. When you quit it, the menu comes up.")
+        elif self.hdf is not None:
             what = f"Hard disk image, {_mb(self.hdf['size'] or 0)}, booted as DH0:"
             info = _j(self.hdf["info"], {})
             if info.get("partitions"):
@@ -3936,7 +3963,8 @@ class PlayDialog(QDialog):
                     return                         # stopped
             cfg = self._hdf_config()
             if cfg:
-                cfg = emulator.hdf_config(cfg, src, use, read_only)
+                share = ("MiSTer", emulator.ags_boot(self.game)) if self.game is not None else None
+                cfg = emulator.hdf_config(cfg, src, use, read_only, share=share)
             cmd = emulator.hdf_command(emu, self.emulators[emu], mdl, self.roms.get(mdl), use, read_only,
                                        emulator.hdf_geometry(self.hdf), config=cfg, display=display)
             emulator.launch(cmd)
@@ -5781,6 +5809,7 @@ class MainWindow(QMainWindow):
         self.details = DetailsPanel(self.cat, self.select_number, self.copy_to_gotek, self.online_again,
                                     self.play_music, self.play_in_emulator)
         self.details.on_keep = self.keep_copy
+        self.details.on_play_game = lambda mid, g: self.play_in_emulator([mid], game=g)
         self.details.on_favourite = self.toggle_favourite
         self.details.on_recheck = lambda: self.recheck_items(
             list(self.details.item.members) if self.details.item is not None and self.details.item.members
@@ -6611,8 +6640,9 @@ class MainWindow(QMainWindow):
             ids = self.details.play_ids                     # e.g. a good copy of an empty coverdisk
         self.play_in_emulator(ids)
 
-    def play_in_emulator(self, ids=None):
-        """Start the selected disks in Amiberry or FS-UAE (a single disk brings its whole set)."""
+    def play_in_emulator(self, ids=None, game=None):
+        """Start the selected disks in Amiberry or FS-UAE (a single disk brings its whole set), or
+        one game from a hard disk's AGS2 menu."""
         ids = ids or self.selected_ids()
         if not ids:
             return
@@ -6621,7 +6651,7 @@ class MainWindow(QMainWindow):
         if not self.emulators:
             self._missing_emulator("Play in emulator")
             return
-        dlg = PlayDialog(self, self.cat, ids, self.emulators)
+        dlg = PlayDialog(self, self.cat, ids, self.emulators, game=game)
         dlg.exec()
 
     def start_turboview(self):

@@ -116,6 +116,55 @@ class HdfPlayTest(unittest.TestCase):
         self.assertEqual(emulator.hdf_geometry({"info": json.dumps({"layout": "RDB"})}), "0,0,0,512")
         self.assertEqual(emulator.hdf_geometry({"info": "{}"}), "32,1,2,512")
 
+    def test_one_game_is_started_by_ags_boot(self):
+        game = {"title": "Agony", "kind": "Game", "name": "Agony (OCS)[en]", "quiet": True, "info": {}}
+        mag = {"title": "Grapevine #4", "kind": "DiskMag", "name": "Grapevine 04 (LSD)(OCS)", "quiet": False}
+        self.assertEqual(emulator.ags_boot_name(game), "Agony (OCS)[en]")
+        self.assertEqual(emulator.ags_boot_name(mag), "//Run/DiskMag/Grapevine 04 (LSD)(OCS)")
+        folder = emulator.ags_boot(mag)
+        with open(os.path.join(folder, "ags_current"), "w") as f:
+            f.write("Grapevine #4")                            # left by the last game
+        self.assertEqual(emulator.ags_boot(game), folder)
+        self.assertEqual(os.listdir(folder), ["ags_boot"])
+        self.assertEqual(read(os.path.join(folder, "ags_boot")), "Agony (OCS)[en]\n")
+        cfg = emulator.configs_for("amiberry", self.hdf)[0]
+        out = read(emulator.hdf_config(cfg, self.hdf, self.hdf, False, share=("MiSTer", folder))).splitlines()
+        self.assertIn(f"filesystem2=rw,MISTER:MiSTer:{folder},-128", out)
+        self.assertIn(f"uaehf2=dir,rw,MISTER:MiSTer:{folder},-128", out)     # after uaehf0 and 1
+
+    def test_the_play_dialog_for_one_game(self):
+        from unittest import mock
+        from PySide6.QtWidgets import QApplication
+        from turbocat import gui
+        app = QApplication.instance() or QApplication([])
+        gui._pick_theme()
+        cat = Catalogue(os.path.join(self.tmp.name, "c.db"))
+        mid = cat.add_media({"source": self.hdf, "kind": "hdf", "status": "ok", "size": 300000,
+                             "fs": "PFS3", "info": {"layout": "RDB"}, "files": []}, number=1)
+        cat.commit()
+        game = {"title": "Agony", "kind": "Game", "name": "Agony (OCS)[en]", "quiet": True, "info": {}}
+        dlg = gui.PlayDialog(None, cat, [mid], {"amiberry": ["amiberry"], "fs-uae": ["fs-uae"]}, game=game)
+        self.assertEqual([dlg.emu_box.itemData(i) for i in range(dlg.emu_box.count())], ["amiberry"])
+        self.assertIn("started straight away by its AGS2 menu", dlg.what.text())
+        self.assertTrue(dlg.go.isEnabled())
+        with mock.patch.object(emulator, "launch") as launch:
+            dlg.start()
+        cmd = launch.call_args[0][0]
+        conf = read(cmd[cmd.index("-f") + 1])
+        self.assertIn("MISTER:MiSTer:", conf)
+        self.assertIn("DH1:Saves.hdf", conf)
+        boot = os.path.join(emulator.PLAY_DIR, emulator.AGS_BOOT_DIR, "ags_boot")
+        self.assertEqual(read(boot), "Agony (OCS)[en]\n")
+        dlg.deleteLater()
+
+        # no configuration of its own for this disk: only the whole disk can be started
+        os.remove(os.path.join(self.configs, "default.uae"))
+        dlg = gui.PlayDialog(None, cat, [mid], {"amiberry": ["amiberry"]}, game=game)
+        self.assertFalse(dlg.go.isEnabled())
+        dlg.deleteLater()
+        app.processEvents()
+        cat.db.close()
+
 
 class CollectionNameTest(unittest.TestCase):
     def test_game_folders(self):

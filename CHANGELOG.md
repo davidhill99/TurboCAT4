@@ -33,6 +33,13 @@ What changed in each release, newest first. Work not yet in a numbered release i
   AmigaVision) the first time its list is wanted. The details pane lists them under "Games and
   demos on this disk", with a box to find one by any words of its title, developer, group, year,
   hardware or kind ("team 17 aga" finds Team 17's ten AGA games); hover over one for its details
+- **New: start one game on an AmigaVision disk.** Double-click a game, demo or disk magazine in
+  the details pane's list and Play boots AmigaVision straight into it, skipping the menu (which
+  comes up when you quit it). It uses the same Amiga and the same kept copy of the disk as Play on
+  the whole disk, plus a small folder in TurboCAT's play folder mounted as MiSTer:, which
+  AmigaVision reads at start-up for the one thing to start. It needs the emulator's own
+  configuration for the disk (Amiberry's default.uae for AmigaVision), so only Amiberry and WinUAE
+  offer it
 - **Fixed: a hard disk of many WHDLoad games was named after the first one on it.** AmigaVision
   showed as "1001 Stolen Ideas". A disk or folder holding slaves in more than one game folder is
   now catalogued as a collection, named after its file, with a note saying how many WHDLoad games

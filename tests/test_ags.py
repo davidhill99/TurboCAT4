@@ -134,7 +134,7 @@ class PanelTest(unittest.TestCase):
             self.app.processEvents()
             self.assertIsNone(panel.games_reader)
             self.assertEqual(len(cat.disk_games(mid)), 3)          # kept for next time
-            self.assertEqual(panel.games_label.text(), "GAMES AND DEMOS ON THIS DISK · 3")
+            self.assertEqual(panel.games_label.text(), "GAMES AND DEMOS ON THIS DISK · 3 · DOUBLE-CLICK TO PLAY")
             self.assertFalse(panel.games.isHidden())
             panel.games_filter.setText("art magic 1992")
             self.assertEqual(panel.games_proxy.rowCount(), 1)
