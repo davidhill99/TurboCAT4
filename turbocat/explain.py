@@ -92,18 +92,25 @@ def found_elsewhere(cat, paths, own_ids):
     if not paths or not own_ids:
         return found
     marks = ",".join("?" * len(own_ids))
+    # The damaged files' sizes in one pass over the disk's files (a hard disk image has hundreds of
+    # thousands, and asking once per file made choosing it take seconds).
+    sizes, want = {}, list(dict.fromkeys(paths))
+    for i in range(0, len(want), 500):
+        part = want[i:i + 500]
+        for r in cat.db.execute(
+                f"SELECT path, size FROM files WHERE media_id IN ({marks}) "
+                f"AND path IN ({','.join('?' * len(part))})", (*own_ids, *part)):
+            sizes.setdefault(r["path"], r["size"])
     for p in paths:
-        row = cat.db.execute(
-            f"SELECT size FROM files WHERE media_id IN ({marks}) AND path=? LIMIT 1",
-            (*own_ids, p)).fetchone()
-        if row is None or not row["size"]:
+        size = sizes.get(p)
+        if not size:
             continue
         name = os.path.basename(p)
         nums = set()
         for r in cat.db.execute(
                 f"SELECT m.id FROM files f JOIN media m ON m.id=f.media_id "
                 f"WHERE f.name=? COLLATE NOCASE AND f.size=? AND f.sha1 IS NOT NULL AND NOT f.is_dir "
-                f"AND m.id NOT IN ({marks})", (name, row["size"], *own_ids)):
+                f"AND m.id NOT IN ({marks})", (name, size, *own_ids)):
             top = r["id"]
             while True:
                 up = cat.db.execute("SELECT parent_id, number FROM media WHERE id=?", (top,)).fetchone()

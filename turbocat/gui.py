@@ -9,6 +9,7 @@ Run with:  python -m turbocat window   (add --db FILE for another catalogue)
 import dataclasses
 import json
 import os
+import sqlite3
 import re
 import shutil
 import sys
@@ -1980,6 +1981,52 @@ class DiskGamesFilter(QSortFilterProxyModel):
         return matches(self.words, text)
 
 
+
+def read_file_tree(db, mid):
+    """A disk's files as nested folders: {"rows": [(name, folder-or-size, date)], "dirs": {}}.
+    Returns (tree, number of rows)."""
+    root, total = {"rows": [], "dirs": {}}, 0
+    rows = db.execute(
+        "SELECT path, size, date, is_dir FROM files WHERE media_id=? ORDER BY path", (mid,))
+    for path, size, date, is_dir in rows:
+        total += 1
+        parts = path.split("/")
+        node = root
+        for part in parts[:-1]:
+            sub = node["dirs"].get(part)
+            if sub is None:
+                sub = node["dirs"][part] = {"rows": [], "dirs": {}}
+                node["rows"].append((part, sub, ""))
+            node = sub
+        name = parts[-1]
+        if is_dir:
+            if name not in node["dirs"]:
+                sub = node["dirs"][name] = {"rows": [], "dirs": {}}
+                node["rows"].append((name, sub, (date or "")[:10]))
+        else:
+            node["rows"].append((name, size or 0, (date or "")[:10]))
+    return root, total
+
+
+class FileTreeReader(QThread):
+    """Reads the file lists of a disk with very many files (a hard disk image), with its own
+    read-only connection, so choosing it doesn't stop the window."""
+    done = Signal(int, object)
+
+    def __init__(self, db_path, item_id, mids):
+        super().__init__()
+        self.db_path, self.item_id, self.mids = db_path, item_id, mids
+
+    def run(self):
+        db = sqlite3.connect(f"file:{os.path.abspath(self.db_path)}?mode=ro", uri=True, timeout=30)
+        try:
+            self.done.emit(self.item_id, [read_file_tree(db, mid)[0] for mid in self.mids])
+        except sqlite3.Error:
+            self.done.emit(self.item_id, None)
+        finally:
+            db.close()
+
+
 class DiskGamesReader(QThread):
     """Reads a hard disk's AGS2 menu from the image (read-only), for catalogues made before the
     menu was kept at scan time. Only reads: the panel stores what it found."""
@@ -2093,6 +2140,7 @@ class DetailsPanel(QFrame):
         ab.setSpacing(6)
         self.about_label = QLabel("ABOUT THIS GAME")
         self.about_label.setObjectName("section")
+        self.about_label.setWordWrap(True)          # a long heading wraps, never widening the panel
         self.about_label.setFont(lf)
         ab.addWidget(self.about_label)
         self.about_text = _wrap_label("", ui_font(13))
@@ -2106,6 +2154,7 @@ class DetailsPanel(QFrame):
         # What a hard disk's AGS2 menu offers (AmigaVision): a list to search, not thousands of items
         self.games_label = QLabel("GAMES ON THIS DISK")
         self.games_label.setObjectName("section")
+        self.games_label.setWordWrap(True)          # a long heading wraps, never widening the panel
         self.games_label.setFont(lf)
         v.addWidget(self.games_label)
         self.games_filter = QLineEdit()
@@ -2141,6 +2190,7 @@ class DetailsPanel(QFrame):
 
         self.music_label = QLabel("MUSIC")
         self.music_label.setObjectName("section")
+        self.music_label.setWordWrap(True)          # a long heading wraps, never widening the panel
         self.music_label.setFont(lf)
         v.addWidget(self.music_label)
         self.tunes = QTreeWidget()
@@ -2162,6 +2212,7 @@ class DetailsPanel(QFrame):
 
         self.map_label = QLabel("DISK MAP")
         self.map_label.setObjectName("section")
+        self.map_label.setWordWrap(True)          # a long heading wraps, never widening the panel
         self.map_label.setFont(lf)
         self.map_label.setToolTip("Every block on the disk, as X-Copy showed it: 80 cylinders across, "
                                   "side 0 above side 1. Hover over a square for what that block is.")
@@ -2175,6 +2226,7 @@ class DetailsPanel(QFrame):
 
         self.contents_label = QLabel("CONTENTS")
         self.contents_label.setObjectName("section")
+        self.contents_label.setWordWrap(True)          # a long heading wraps, never widening the panel
         self.contents_label.setFont(lf)
         v.addWidget(self.contents_label)
         self.tree = QTreeWidget()
@@ -2190,6 +2242,12 @@ class DetailsPanel(QFrame):
         th.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         th.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         th.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self._dir_font = data_font(12)
+        self._dir_font.setWeight(QFont.Weight.DemiBold)
+        self.tree.itemExpanded.connect(self._open_folder)
+        self._pending = {}             # id(folder row) -> (row, its rows not made yet)
+        self._tree_job = None          # what the background list reader is reading
+        self._tree_readers = set()
         v.addWidget(self.tree)
 
         buttons = FlowLayout(spacing=8)
@@ -2931,11 +2989,12 @@ class DetailsPanel(QFrame):
 
         # Contents tree, or the disk's readable text when it has no files
         self.tree.clear()
+        self._tree_job = None
         total = self._fill_tree(d, others)
         if total:
             self.contents_label.setText("CONTENTS")
             if total <= 300:
-                self.tree.expandAll()
+                self._expand_all_rows()
         else:
             texts = _j(d["text"], [])
             for t in texts[:200]:
@@ -3080,52 +3139,99 @@ class DetailsPanel(QFrame):
         row_h = self.tree.sizeHintForRow(0) if self.tree.topLevelItemCount() else 24
         self.tree.setFixedHeight(max(rows, 2) * max(row_h, 20) + 12)
 
+    BIG_TREE = 20000                  # more files than this are read in the background
+
     def _fill_tree(self, m, kids):
-        bold = data_font(12)
-        bold.setWeight(QFont.Weight.DemiBold)
+        """The files of the disk and of what is inside it. Only the top level is made now; a folder's
+        rows are made when it is opened. A disk with very many files (a hard disk image) has its
+        list read in the background, so the window never waits for it."""
+        self._pending = {}
+        count = sum(r["file_count"] or 0 for r in [m] + kids)
+        if count > self.BIG_TREE:
+            it = QTreeWidgetItem([f"Reading the list of {count:,} files…"])
+            it.setForeground(0, C["ink-muted"])
+            it.setFirstColumnSpanned(True)
+            self.tree.addTopLevelItem(it)
+            self._tree_job = (m, kids)
+            reader = FileTreeReader(self.cat.db.execute("PRAGMA database_list").fetchone()[2],
+                                    self.item_id, [m["id"]] + [k["id"] for k in kids])
+            reader.done.connect(self._tree_read)
+            reader.finished.connect(lambda r=reader: self._tree_readers.discard(r))
+            self._tree_readers.add(reader)
+            QTimer.singleShot(150, reader.start)     # after the panel has been drawn
+            return count
+        roots, total = [], 0
+        for r in [m] + kids:
+            tree, n = read_file_tree(self.cat.db, r["id"])
+            roots.append(tree)
+            total += n
+        self._put_tree(m, kids, roots)
+        return total + len(kids)
 
-        def mk(parent, name, size="", date="", is_dir=False):
-            it = QTreeWidgetItem([name, size, date])
-            it.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            it.setForeground(1, C["ink-muted"])
-            it.setForeground(2, C["ink-muted"])
-            if is_dir:
-                it.setFont(0, bold)
-            if parent is not None:
-                parent.addChild(it)
-            else:
-                self.tree.addTopLevelItem(it)
-            return it
+    def _tree_read(self, item_id, roots):
+        if item_id != self.item_id or not self._tree_job:
+            return                   # another item is shown now
+        m, kids = self._tree_job
+        self._tree_job = None
+        self.tree.clear()
+        self._pending = {}
+        if roots is None:
+            it = QTreeWidgetItem(["The list of files couldn't be read."])
+            it.setForeground(0, C["ink-muted"])
+            self.tree.addTopLevelItem(it)
+        else:
+            self._put_tree(m, kids, roots)
+        self._fit_tree()
 
-        total = 0
-
-        def add_files(parent, mid):
-            nonlocal total
-            nodes = {}
-            rows = self.cat.db.execute(
-                "SELECT path, size, date, is_dir FROM files WHERE media_id=? ORDER BY path", (mid,))
-            for f in rows:
-                total += 1
-                parts = f["path"].split("/")
-                up = parent
-                for i in range(len(parts) - 1):
-                    key = "/".join(parts[:i + 1])
-                    if key not in nodes:
-                        nodes[key] = mk(up, parts[i] + "/", is_dir=True)
-                    up = nodes[key]
-                if f["is_dir"]:
-                    if f["path"] not in nodes:
-                        nodes[f["path"]] = mk(up, parts[-1] + "/", "", (f["date"] or "")[:10], True)
-                else:
-                    mk(up, parts[-1], f"{f['size'] or 0:,}", (f["date"] or "")[:10])
-
-        add_files(None, m["id"])
-        for k in kids:
-            node = mk(None, f"{k['inner_path']}  ({KIND_NAME.get(k['kind'], k['kind'])})", is_dir=True)
+    def _put_tree(self, m, kids, roots):
+        self._add_rows(None, roots[0])
+        for k, root in zip(kids, roots[1:]):
+            node = self._mk_row(None, f"{k['inner_path']}  ({KIND_NAME.get(k['kind'], k['kind'])})",
+                                is_dir=True)
             node.setForeground(0, C["accent"])
-            total += 1
-            add_files(node, k["id"])
-        return total
+            self._later(node, root)
+
+    def _mk_row(self, parent, name, size="", date="", is_dir=False):
+        it = QTreeWidgetItem([name, size, date])
+        it.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        it.setForeground(1, C["ink-muted"])
+        it.setForeground(2, C["ink-muted"])
+        if is_dir:
+            it.setFont(0, self._dir_font)
+        if parent is not None:
+            parent.addChild(it)
+        else:
+            self.tree.addTopLevelItem(it)
+        return it
+
+    def _later(self, it, node):
+        """Keep a folder's rows to make when it is opened."""
+        if node["rows"]:
+            self._pending[id(it)] = (it, node)
+            it.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
+
+    def _add_rows(self, parent, node):
+        for name, what, date in node["rows"]:
+            if isinstance(what, dict):
+                self._later(self._mk_row(parent, name + "/", "", date, True), what)
+            else:
+                self._mk_row(parent, name, f"{what:,}", date)
+
+    def _open_folder(self, it):
+        node = self._pending.pop(id(it), (None, None))[1]
+        if node is None:
+            return
+        it.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicatorWhenChildless)
+        self._add_rows(it, node)
+
+    def _expand_all_rows(self):
+        """Open every folder (a short list is shown whole)."""
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            it = stack.pop()
+            self._open_folder(it)
+            stack.extend(it.child(i) for i in range(it.childCount()))
+        self.tree.expandAll()
 
     def _show_picture(self, item):
         if item.pic and os.path.exists(item.pic):
@@ -3483,6 +3589,7 @@ class ModulePlayer(QObject):
         self.sink.setBufferSize(fmt.sampleRate() * 4 // 5)          # about 0.2 s
         self._idle = QAudio.State.IdleState
         self.sink.stateChanged.connect(self._state_changed)
+        self._base, self._at = 0.0, 0        # where the last jump went, and when (see position)
         self.sink.start(self.stream)
         self.state = "playing"
         return module
@@ -3516,7 +3623,40 @@ class ModulePlayer(QObject):
         self.state = "stopped"
 
     def position(self):
-        return self.sink.processedUSecs() / 1e6 if self.sink else 0.0
+        if not self.sink:
+            return 0.0
+        return self._base + (self.sink.processedUSecs() - self._at) / 1e6
+
+    def seek(self, seconds):
+        """Jump to a point in the tune, in seconds from its start (rewind and fast forward)."""
+        if not self.sink or self.module is None or self.module.mod is None:
+            return
+        end = self.module.duration or 0.0
+        seconds = max(0.0, min(seconds, max(0.0, end - 0.5)))
+        self._base = self.module.seek(seconds)
+        self._at = self.sink.processedUSecs()
+
+
+class SeekBar(QProgressBar):
+    """The tune's progress; click or drag along it to jump there."""
+    seek = Signal(float)                 # 0..1 along the tune
+
+    def __init__(self):
+        super().__init__()
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Click or drag along the bar to jump to that part of the tune")
+
+    def _at(self, event):
+        if self.width() > 0:
+            self.seek.emit(min(1.0, max(0.0, event.position().x() / self.width())))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._at(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self._at(event)
 
 
 class PlayerBar(QFrame):
@@ -3541,10 +3681,19 @@ class PlayerBar(QFrame):
         self.time = QLabel()
         self.time.setObjectName("muted")
         self.time.setFont(data_font(12))
-        self.bar = QProgressBar()
+        self.bar = SeekBar()
         self.bar.setTextVisible(False)
         self.bar.setRange(0, 1000)
         self.bar.setFixedWidth(160)
+        self.bar.seek.connect(lambda f: self.seek_to(f * (self.duration or 0)))
+        self.rew_btn = QPushButton("« 10s")
+        self.rew_btn.setToolTip(f"Rewind {self.JUMP} seconds")
+        self.rew_btn.setAccessibleName("Rewind")
+        self.rew_btn.clicked.connect(lambda: self.jump(-self.JUMP))
+        self.ff_btn = QPushButton("10s »")
+        self.ff_btn.setToolTip(f"Fast forward {self.JUMP} seconds")
+        self.ff_btn.setAccessibleName("Fast forward")
+        self.ff_btn.clicked.connect(lambda: self.jump(self.JUMP))
         self.pause_btn = QPushButton("Pause")
         self.next_btn = QPushButton("Next")
         self.stop_btn = QPushButton("Stop")
@@ -3552,7 +3701,7 @@ class PlayerBar(QFrame):
         self.fav_btn.setToolTip("Star this tune, so it shows under Favourites in Tunes and in TurboView")
         self.on_favourite = None     # star / unstar the tune playing (set by the window)
         self.fav_btn.clicked.connect(self._favourite)
-        for b in (self.fav_btn, self.pause_btn, self.next_btn, self.stop_btn):
+        for b in (self.fav_btn, self.rew_btn, self.pause_btn, self.ff_btn, self.next_btn, self.stop_btn):
             b.setObjectName("small")
             b.setFont(ui_font(13, QFont.Weight.DemiBold))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -3564,7 +3713,9 @@ class PlayerBar(QFrame):
         h.addWidget(self.bar)
         h.addWidget(self.time)
         h.addWidget(self.fav_btn)
+        h.addWidget(self.rew_btn)
         h.addWidget(self.pause_btn)
+        h.addWidget(self.ff_btn)
         h.addWidget(self.next_btn)
         h.addWidget(self.stop_btn)
         self.timer = QTimer(self, interval=250)
@@ -3633,6 +3784,16 @@ class PlayerBar(QFrame):
         pos = min(self.player.position(), self.duration or 0)
         self.time.setText(f"{music.fmt_time(pos)} / {music.fmt_time(self.duration)}")
         self.bar.setValue(int(1000 * pos / self.duration) if self.duration else 0)
+
+    JUMP = 10                            # seconds a rewind or fast forward moves
+
+    def jump(self, by):
+        self.seek_to(self.player.position() + by)
+
+    def seek_to(self, seconds):
+        if self.player.state in ("playing", "paused"):
+            self.player.seek(seconds)
+            self._tick()
 
     def toggle(self):
         if self.player.state == "playing":

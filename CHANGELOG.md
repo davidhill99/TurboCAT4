@@ -7,6 +7,20 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **New: rewind and fast forward on the player.** The player bar has « 10s and 10s » buttons, and
+  clicking or dragging along its progress bar jumps to that part of the tune. They work while a
+  tune plays or is paused
+- **Fixed: choosing a big hard disk image froze the window.** Choosing AmigaVision (382,517 files
+  and folders) stopped TurboCAT for 12 to 17 seconds while the Contents list was built in full.
+  Now only the top level of the list is made; a folder's files are made when you open it. On a
+  disk with more than 20,000 files the list is read in the background, so the rest of the panel
+  shows at once and the list follows a few seconds later. Checking whether damaged files are on
+  other disks also reads the disk's files once instead of once per damaged file. Choosing
+  AmigaVision now takes about 1.5 seconds
+- **Fixed: the details panel ran off its right-hand edge** when a heading was long, such as
+  "GAMES AND DEMOS ON THIS DISK · 4,597 · DOUBLE-CLICK TO PLAY": the facts, the games list
+  and the heading were cut off. Headings now wrap
+
 - **New: an Add to favourites button on the player.** The tune that's playing can be starred
   straight from the player bar, for example a module on an ADF, without finding it in the Tunes
   list first. The button shows whether the tune is already a favourite, and a second click
