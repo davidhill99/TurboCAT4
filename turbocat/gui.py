@@ -1200,15 +1200,20 @@ TRACK_LEGEND = [("data", "Files"), ("header", "File headers"), ("dir", "Folders"
 
 def track_kinds(adf):
     """160 track kinds (cylinder 0 side 0, cylinder 0 side 1, ...) from an ADF's real contents."""
+    return track_plan(adf)[0]
+
+
+def track_plan(adf):
+    """(160 track kinds, the tracks in the order AmigaDOS reaches them) for an ADF."""
     try:
         m = diskmap.build(adf)
     except Exception:
-        return ["used"] * 160
+        return ["used"] * 160, list(range(160))
     out = []
     for t in range(160):
         kinds = set(m.kind[t * m.sectors:(t + 1) * m.sectors])
         out.append(next((k for k in TRACK_ORDER if k in kinds), "used"))
-    return out
+    return out, drivesound.visit_tracks(m.order, m.sectors)
 
 
 class TrackGrid(QWidget):
@@ -1256,8 +1261,8 @@ class CopierDialog(QDialog):
     to fill in, quicker when disks are coming faster than that; Fast (remembered) skips it."""
 
     stop_requested = Signal()
-    DISK_SECONDS = 1.6
     TICK_MS = 16
+    QUICK = 5                               # how much faster than Normal speed the picture runs
 
     def __init__(self, parent, cat, title="Writing disks", total=0):
         super().__init__(parent)
@@ -1268,8 +1273,8 @@ class CopierDialog(QDialog):
         self.queue, self.total, self.written, self.shown = [], total, 0, 0
         self.finished_text = None
         self.current = None
-        self.pos = 0.0
-        self.last_cyl = -1
+        self.path = ([], [], 0.0)            # the head's path through the disk being shown
+        self.t0 = 0.0
         v = QVBoxLayout(self)
         v.setContentsMargins(24, 20, 24, 16)
         v.setSpacing(8)
@@ -1304,6 +1309,13 @@ class CopierDialog(QDialog):
         self.fast.setToolTip("Skip the track-by-track picture: each disk shows at once")
         self.fast.setChecked(bool(cat.get_meta("copier_fast", False)))
         self.fast.toggled.connect(lambda on: cat.set_meta("copier_fast", bool(on)))
+        self.normal = QCheckBox("Normal speed")
+        self.normal.setToolTip("Write each disk at a real Amiga drive's pace, head moving where "
+                               "AmigaDOS would put it. Off: the same, several times faster")
+        self.normal.setChecked(bool(cat.get_meta("copier_normal_speed", False)) and not self.fast.isChecked())
+        self.normal.toggled.connect(lambda on: cat.set_meta("copier_normal_speed", bool(on)))
+        self.fast.toggled.connect(lambda on: on and self.normal.setChecked(False))
+        self.normal.toggled.connect(lambda on: on and self.fast.setChecked(False))
         self.sound_btn = QPushButton()
         self.sound_btn.setCheckable(True)
         self.sound_btn.setChecked(bool(cat.get_meta("drive_sound", True)))
@@ -1311,6 +1323,7 @@ class CopierDialog(QDialog):
         self.close_btn = QPushButton("Stop")
         self.close_btn.clicked.connect(self._close_clicked)
         row.addWidget(self.fast)
+        row.addWidget(self.normal)
         row.addWidget(self.sound_btn)
         row.addStretch(1)
         row.addWidget(self.close_btn)
@@ -1321,43 +1334,55 @@ class CopierDialog(QDialog):
         self.timer.timeout.connect(self._tick)
         self._status()
 
-    # -- sound
+    # -- sound: played as the picture moves the head, so it always matches what is shown
     def _sound_toggled(self, on):
         self.cat.set_meta("drive_sound", bool(on))
         self.sound_btn.setText("Sound: on" if on else "Sound: off")
         self.sound_btn.setToolTip("The drive's clicks and hum while disks are written. Click to "
                                   + ("mute" if on else "turn them on"))
         if not on:
-            for snd in self.sounds.values():
-                snd.stop()
-        elif self.current is not None:
-            self._play("motor")
+            self._stop_sounds()
+        elif self.current is not None and not self.fast.isChecked():
+            self._play("spin")
+
+    def _stop_sounds(self):
+        for snd in self.sounds.values():
+            snd.stop()
 
     def _play(self, name):
+        """Play one of the drive's sounds: "spin" (loops), "startup", or "seek-N" (N cylinders)."""
         if not self.sound_btn.isChecked():
             return
         try:
             if not self.sounds:
                 from PySide6.QtMultimedia import QSoundEffect
-                for key, path in drivesound.files().items():
+                made = drivesound.effect_files()
+                paths = {"spin": made["spin"], "startup": made["startup"]}
+                paths.update((f"seek-{n}", path) for n, path in made["seek"].items())
+                for key, path in paths.items():
                     snd = QSoundEffect(self)
-                    snd.setSource(QUrl.fromLocalFile(path))
-                    snd.setVolume({"motor": 0.35, "seek": 0.5, "step": 0.45}[key])
-                    if key == "motor":
+                    if path:
+                        snd.setSource(QUrl.fromLocalFile(path))
+                    snd.setVolume(1.0)
+                    if key == "spin":
                         snd.setLoopCount(QSoundEffect.Loop.Infinite.value)
                     self.sounds[key] = snd
-            snd = self.sounds[name]
-            if name == "motor" and snd.isPlaying():
+            snd = self.sounds.get(name)
+            if snd is None or (name == "spin" and snd.isPlaying()):
                 return
             snd.play()
         except Exception:
-            self.sounds = {"step": _Silent(), "seek": _Silent(), "motor": _Silent()}
+            self.sounds = {"spin": _Silent()}
+
+    def _seek_sound(self, cylinders):
+        if cylinders > 0:
+            self._play(f"seek-{drivesound.seek_length(cylinders)}")
 
     # -- feeding it
     def add_disk(self, title, target, adf):
         """A disk has just been written: show it. adf: its bytes (the image as written)."""
         self.written += 1
-        self.queue.append((title, target, track_kinds(adf)))
+        self.queue.append((title, target) + track_plan(adf))
         self.total = max(self.total, self.written)
         if self.current is None:
             self._next()
@@ -1374,50 +1399,63 @@ class CopierDialog(QDialog):
         if not self.queue:
             self.current = None
             self.timer.stop()
-            for snd in self.sounds.values():
-                snd.stop()
+            self._stop_sounds()
             if self.finished_text is not None:
                 self._done()
             return
         self.current = self.queue.pop(0)
         self.shown += 1
-        self.pos = 0.0
-        self.last_cyl = -1
         self.grid.kinds = [None] * 160
         if self.fast.isChecked():
             self.grid.kinds = list(self.current[2])
             self.grid.head = -1
             self.grid.update()
-            self._play("step")
+            self._seek_sound(1)
             self._status(cyl=79, side=1)
             QTimer.singleShot(60, self._next)
             return
-        self._play("seek")
-        self._play("motor")
+        # The head follows the disk's own layout. Normal speed: a real drive's pace. Otherwise
+        # QUICK times faster, hurrying more (up to 3x) while disks are waiting.
+        speed = 1 if self.normal.isChecked() else self.QUICK * min(3, 1 + len(self.queue))
+        self.path = drivesound.plan(self.current[3], speed=speed)
+        self.done_visits = 0
+        self.head_cyl = 0
+        if not self.sounds.get("spin") or not self.sounds["spin"].isPlaying():
+            self._play("startup")
+        self._play("spin")
+        self.t0 = time.monotonic()
         self.timer.start()
 
     def _tick(self):
-        backlog = len(self.queue)
-        seconds = max(0.25, self.DISK_SECONDS / (1 + backlog))
-        self.pos += 160 * self.TICK_MS / 1000 / seconds
-        upto = min(160, int(self.pos))
+        visits, _, total = self.path
+        now = time.monotonic() - self.t0
         kinds = self.current[2]
-        for t in range(160):
-            self.grid.kinds[t] = kinds[t] if t < upto else None
-        self.grid.head = upto - 1 if upto < 160 else -1
-        cyl = max(0, upto - 1) // 2
-        if cyl != self.last_cyl and seconds >= 0.8:
-            self._play("step")              # one click per cylinder (not when racing through)
-        self.last_cyl = cyl
+        # The tracks the head has reached since the last tick: fill them in, and sound the steps
+        # it took to get there (all at once if the window was busy and fell behind).
+        stepped = 0
+        while self.done_visits < len(visits) and visits[self.done_visits][0] <= now:
+            track = visits[self.done_visits][1]
+            self.grid.kinds[track] = kinds[track]
+            stepped += abs(track // 2 - self.head_cyl)
+            self.head_cyl = track // 2
+            self.done_visits += 1
+        head = visits[self.done_visits - 1][1] if self.done_visits else -1
+        finished = now >= total
+        if finished:
+            self.grid.kinds = list(kinds)           # the tracks no file uses: written too
+            stepped += self.head_cyl                # and back to cylinder 0
+            head = -1
+        self._seek_sound(stepped)
+        self.grid.head = head
         self.grid.update()
-        self._status(cyl=cyl, side=max(0, upto - 1) % 2)
-        if upto >= 160:
+        self._status(cyl=max(0, head) // 2, side=max(0, head) % 2)
+        if finished:
             self.timer.stop()
             QTimer.singleShot(120, self._next)
 
     def _status(self, cyl=None, side=None):
         if self.current is not None:
-            title, target, _ = self.current
+            title, target = self.current[:2]
             self.lines[0].setText(f"Disk  {self.shown} of {max(self.total, self.shown)}  {title}")
             self.lines[1].setText(f"To    {target}")
             self.lines[2].setText(f"Cyl   {cyl:2d}   Side {side}" if cyl is not None else "Cyl    0   Side 0")
@@ -1426,8 +1464,7 @@ class CopierDialog(QDialog):
 
     def _done(self):
         self.timer.stop()
-        for snd in self.sounds.values():
-            snd.stop()
+        self._stop_sounds()
         self.grid.head = -1
         self.grid.update()
         self.lines[2].setText("Done.")
@@ -1453,8 +1490,7 @@ class CopierDialog(QDialog):
 
     def done(self, r):
         self.timer.stop()
-        for snd in self.sounds.values():
-            snd.stop()
+        self._stop_sounds()
         super().done(r)
 
 

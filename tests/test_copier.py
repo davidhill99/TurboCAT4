@@ -36,6 +36,45 @@ class TrackTest(unittest.TestCase):
                 self.assertLess(w.getnframes() / w.getframerate(), 1.5)
 
 
+class HeadPathTest(unittest.TestCase):
+    def test_the_head_goes_where_amigados_would(self):
+        from turbocat import diskmap
+        adf = bytes(make_adf("Tools", {"c/Tool": bytes(range(256)) * 40}))
+        m = diskmap.build(adf)
+        self.assertEqual(m.order[:3], [0, 1, 880])               # boot block, then the root
+        tracks = drivesound.visit_tracks(m.order, m.sectors)
+        self.assertEqual(tracks[:2], [0, 80])                    # cylinder 40, side 0
+        visits, clicks, total = drivesound.plan(tracks)
+        moved = sum(abs(a // 2 - b // 2) for a, b in zip([0] + tracks, tracks + [0]))
+        self.assertEqual(len(clicks), moved)                     # a click per cylinder stepped
+        self.assertEqual([t for _, t in visits], tracks)
+        self.assertLessEqual(total, drivesound.MAX_DISK)
+        self.assertLess(drivesound.plan(tracks, speed=3)[2], total)
+
+    def test_a_disk_sound_is_made_without_an_emulator(self):
+        import io
+        import wave
+        with mock.patch.object(drivesound, "_sample_dirs", lambda: iter(())), \
+                mock.patch.object(drivesound, "_VOICE", None):
+            v = drivesound.voice()
+            self.assertEqual(v["from"], "")
+            data = drivesound.render([0.1, 0.2], 0.5, v)
+        with wave.open(io.BytesIO(data)) as w:
+            self.assertAlmostEqual(w.getnframes() / w.getframerate(), 0.5, places=2)
+
+
+class EffectsTest(unittest.TestCase):
+    def test_the_copier_has_a_seek_for_every_jump(self):
+        import wave
+        with mock.patch.object(drivesound, "SOUND_DIR", tempfile.mkdtemp()):
+            made = drivesound.effect_files()
+        self.assertTrue(os.path.exists(made["spin"]))
+        for n in range(1, 81):
+            self.assertIn(drivesound.seek_length(n), made["seek"])
+        with wave.open(made["seek"][1]) as one, wave.open(made["seek"][40]) as many:
+            self.assertLess(one.getnframes(), many.getnframes())    # a long jump takes longer
+
+
 class CopierTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -54,6 +93,17 @@ class CopierTest(unittest.TestCase):
     def tearDown(self):
         self.cat.db.close()
         self.tmp.cleanup()
+
+    def test_fast_and_normal_speed_are_either_or_and_remembered(self):
+        from turbocat import gui
+        dlg = gui.CopierDialog(None, self.cat, total=1)
+        dlg.normal.setChecked(True)
+        self.assertFalse(dlg.fast.isChecked())
+        dlg.fast.setChecked(True)
+        self.assertFalse(dlg.normal.isChecked())
+        dlg.normal.setChecked(True)
+        self.assertTrue(self.cat.get_meta("copier_normal_speed", False))
+        self.assertTrue(gui.CopierDialog(None, self.cat, total=1).normal.isChecked())
 
     def wait(self, dlg, seconds=30):
         """Run the copier to the end, a frame at a time, however slow the machine is (a busy

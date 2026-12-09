@@ -41,6 +41,7 @@ class DiskMap:
     owner: list = field(default_factory=list)    # per block: the file or folder it belongs to ("")
     dos: bool = True
     ffs: bool = False
+    order: list = field(default_factory=list)    # blocks in the order AmigaDOS reaches them
 
     def counts(self):
         out = {}
@@ -94,15 +95,19 @@ def build(adf, damaged_paths=()):
         m.kind = ["nondos"] * blocks
         m.kind[0] = m.kind[1] = "boot"
         blank_rest("nondos")
+        m.order = list(range(blocks))                # a track copier: start to finish
         return m
     m.ffs = bool(adf[3] & 1)
     m.kind[0] = m.kind[1] = "boot"
     root = blocks // 2
     seen = {0, 1}
+    m.order = [0, 1]
 
     def mark(n, kind, owner=""):
         if 0 <= n < blocks:
             m.kind[n], m.owner[n] = kind, owner
+            if n not in seen:
+                m.order.append(n)
             seen.add(n)
 
     rb = get(root)
@@ -111,6 +116,7 @@ def build(adf, damaged_paths=()):
         for n in range(2, blocks):
             m.kind[n] = "used"
         blank_rest("used")
+        m.order = list(range(blocks))
         return m
     mark(root, "root" if _checksum_ok(rb) else "bad", "(the disk's top folder)")
 
