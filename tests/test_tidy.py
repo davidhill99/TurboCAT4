@@ -55,6 +55,44 @@ class TidyTest(unittest.TestCase):
             self.assertEqual(hashlib.sha1(open(src, "rb").read()).hexdigest(), before)   # untouched
             cat.db.close()
 
+    def test_a_floppy_on_a_hard_drive_is_read_without_loading_the_drive(self):
+        """AmigaVision is a 10 GB drive of floppies: tidying one of them must read just that disk
+        from the image, never the whole image into memory (that ran the machine out of memory)."""
+        from unittest import mock
+        from pfs3image import build
+        from turbocat import gotek
+        with tempfile.TemporaryDirectory() as t:
+            files = {"ReadMe": b"Hello\n" * 100}
+            adf = bytes(break_parent(make_adf("Tools", files), "ReadMe"))
+            src = os.path.join(t, "Vision.hdf")
+            with open(src, "wb") as f:
+                f.write(build({"WHD": {"Tools": {"Disk.1": adf}}}, volume="Work"))
+            cat = Catalogue(os.path.join(t, "c.db"))
+            scanner.scan([src], cat, progress=None)
+            top = cat.db.execute("SELECT id FROM media WHERE parent_id IS NULL").fetchone()[0]
+            p = repair.tidy_plan(cat, top)
+            self.assertIsNotNone(p)
+            with mock.patch.object(gotek, "MAX_IN_MEMORY", 64 * 1024):   # the drive is "too big"
+                res = repair.build(cat, p, out_dir=os.path.join(t, "out"), log=os.path.join(t, "l.csv"))
+            self.assertEqual(os.path.basename(res.path), "Tools Disk.1[f TurboCAT].adf")
+            # logged against the drive, so the drive's note links to the copy instead of offering
+            # to make another one
+            self.assertEqual(repair.copies_of(os.path.join(t, "l.csv")), {"Vision.hdf": [res.sha1]})
+            new = readers.read_adf(open(res.path, "rb").read())
+            self.assertEqual((new.problems, new.fs_issues), ([], []))
+            cat.db.close()
+
+    def test_a_file_too_big_for_memory_is_refused_not_read(self):
+        from unittest import mock
+        from turbocat import gotek
+        with tempfile.TemporaryDirectory() as t:
+            src = os.path.join(t, "Big.zip")
+            with open(src, "wb") as f:
+                f.write(bytes(4096))
+            with mock.patch.object(gotek, "MAX_IN_MEMORY", 1024):
+                with self.assertRaisesRegex(ValueError, "too big to read into memory"):
+                    gotek.read_outermost([{"source": src, "kind": "zip"}])
+
 
 if __name__ == "__main__":
     unittest.main()

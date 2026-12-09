@@ -124,9 +124,9 @@ def _container_data(cat, chain):
     top = chain[0]
     if top["kind"] == "folder":
         return None
-    with open(top["source"], "rb") as f:
-        data = f.read()
-    for outer, inner in zip(chain, chain[1:]):
+    from .gotek import read_outermost
+    data, i = read_outermost(chain)
+    for outer, inner in zip(chain[i:], chain[i + 1:]):
         for fe in _files_in(outer["kind"], data, outer["source"]):
             if fe.path == inner["inner_path"] and fe.read:
                 data = fe.read()

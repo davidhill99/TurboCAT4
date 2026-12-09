@@ -2967,9 +2967,25 @@ class DetailsPanel(QFrame):
                    + "\n\nEvery file still reads, so nothing is lost. On an Amiga the disk may not "
                      "find a file, or may say it is corrupt if something is saved to it. A tidied copy "
                      "has the same files in a fresh, correct index; your original isn't changed.")
+            # On a drive or in an archive the errors are on disks inside it: say which, and
+            # which one the button tidies ("DesertDream Disk.2", not "the disk").
+            head = f"<b>The disk's index has {n} small error{'s' if n != 1 else ''}</b>"
+            inner = sorted({w.split(": ", 1)[0] for w in fs_issues
+                            if not w.startswith(FS_ISSUE) and FS_ISSUE in w.split(": ", 1)[1]})
+            if inner and not any(w.startswith(FS_ISSUE) for w in fs_issues):
+                untidy = repair.untidy_disk(self.cat, mid)
+                first = untidy["inner_path"] if untidy is not None and untidy["inner_path"] in inner \
+                    else inner[0]
+                k = sum(1 for w in fs_issues if w.startswith(first + ": "))
+                where = "on this drive" if m["kind"] == "hdf" else "in this archive"
+                head = (f"<b>{_esc(repair.inner_disk_name(m, first))}, a disk {where}, has {k} small "
+                        f"error{'s' if k != 1 else ''} in its index</b>")
+                if len(inner) > 1:
+                    head += (f" ({len(inner) - 1} other disk{'s' if len(inner) > 2 else ''} here "
+                             f"{'have' if len(inner) > 2 else 'has'} them too)")
             self._add_note(Note(
                 "warn", "warning",
-                f"<b>The disk's index has {n} small error{'s' if n != 1 else ''}</b> — every file "
+                head + " — every file "
                 "still reads" + (f". Tidied copy: <a href='{copy['number']}'>#{copy['number']:04d}</a>"
                                  if copy is not None else ""),
                 on_link=lambda h: self.on_select_number(int(h)), tip=tip,
@@ -7101,7 +7117,7 @@ class MainWindow(QMainWindow):
         box.setInformativeText(
             f"TurboCAT copies all {p.total_files} files, unchanged, to a new disk with a fresh, correct "
             f"index, and checks every file reads back the same.\n\nIt's saved as "
-            f"{repair.repaired_name(p.source_file, True)} in {repair.REPAIRED_DIR}, marked as made by "
+            f"{repair.repaired_name(p.copy_stem or p.source_file, True)} in {repair.REPAIRED_DIR}, marked as made by "
             "TurboCAT. Your original isn't changed.")
         go = box.addButton("Make it", QMessageBox.ButtonRole.AcceptRole)
         box.addButton(QMessageBox.StandardButton.Cancel)

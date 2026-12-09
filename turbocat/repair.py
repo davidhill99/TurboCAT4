@@ -87,6 +87,8 @@ class Plan:
     lost: List[Lost]
     total_files: int = 0
     tidy: bool = False                # every file reads; only the disk's index (directory) is wrong
+    copy_stem: str = ""               # name the copy after this instead (a disk on a hard drive);
+                                      # the log still records source_file, so the copy is linked back
 
     def usable(self, with_unsure=False):
         ok = ("strong", "likely", "unsure") if with_unsure else ("strong", "likely")
@@ -96,7 +98,7 @@ class Plan:
         return len(self.usable(with_unsure)) == len(self.lost)
 
     def out_name(self, with_unsure=False):
-        return repaired_name(self.source_file, self.complete(with_unsure))
+        return repaired_name(self.copy_stem or self.source_file, self.complete(with_unsure))
 
 
 @dataclass
@@ -414,6 +416,14 @@ def untidy_disk(cat, top_id):
     return None
 
 
+def inner_disk_name(top, inner_path):
+    """A short name for a disk inside another item. On a hard drive its folder too, as WHDLoad
+    games keep their disks as Disk.1, Disk.2: "DH1:WHD/D/D/DesertDream/Disk.2" -> "DesertDream
+    Disk.2". In an archive, its file name."""
+    parts = inner_path.split(":")[-1].split("/")
+    return " ".join(parts[-2:]) if top["kind"] == "hdf" else parts[-1]
+
+
 def tidy_plan(cat, top_id):
     """A plan for a tidied copy: the same files, in a fresh, correct index. None if the item has
     no such disk."""
@@ -423,8 +433,10 @@ def tidy_plan(cat, top_id):
     top = cat.media_by_id(top_id)
     total = cat.db.execute("SELECT COUNT(*) FROM files WHERE media_id=? AND NOT is_dir",
                            (disk["id"],)).fetchone()[0]
+    stem = inner_disk_name(top, disk["inner_path"]) \
+        if top["kind"] == "hdf" and disk["id"] != top["id"] else ""   # name the copy after that disk
     return Plan(top_id, disk["id"], top["number"] or 0, disk["volume"] or "",
-                os.path.basename(top["source"].rstrip("/")), [], total, tidy=True)
+                os.path.basename(top["source"].rstrip("/")), [], total, tidy=True, copy_stem=stem)
 
 
 def repaired_name(name, complete):
@@ -449,9 +461,8 @@ def _media_bytes(cat, media_id):
         chain.append(m)
         m = cat.media_by_id(m["parent_id"]) if m["parent_id"] else None
     chain.reverse()
-    with open(chain[0]["source"], "rb") as f:
-        data = f.read()
-    for outer, inner in zip(chain, chain[1:]):
+    data, i = gotek.read_outermost(chain)
+    for outer, inner in zip(chain[i:], chain[i + 1:]):
         data = _take(data, outer["kind"], inner["inner_path"])
     return data
 
@@ -627,7 +638,7 @@ def build(cat, p, out_dir=None, with_unsure=False, mark=True, log=None):
     _check(out, restored, data_for, kept)
 
     os.makedirs(out_dir, exist_ok=True)
-    path = _unique(os.path.join(out_dir, repaired_name(p.source_file, not missing)))
+    path = _unique(os.path.join(out_dir, repaired_name(p.copy_stem or p.source_file, not missing)))
     with open(path, "xb") as f:
         f.write(out)
     sha = hashlib.sha1(out).hexdigest()
@@ -660,7 +671,7 @@ def _marker_text(p, restored, missing, notes):
             "This disk was tidied by TurboCAT " + VERSION + " on " + datetime.date.today().isoformat() + ".",
             "It is NOT an original dump.",
             "",
-            "Original: " + p.source_file,
+            "Original: " + (f"{p.copy_stem} on {p.source_file}" if p.copy_stem else p.source_file),
             "Every file was copied across unchanged into a fresh disk with a correct",
             "directory: the errors in the original's directory are gone.",
         ]

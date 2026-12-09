@@ -172,6 +172,30 @@ def _unpack_floppy(kind, data):
             return f.read()
 
 
+MAX_IN_MEMORY = 1 << 30      # a top-level file bigger than this is never read into memory whole
+
+
+def read_outermost(chain):
+    """Where unpacking a nested item starts: (bytes, i), the contents of chain[i] (chain is
+    top-level first). Usually the top-level file itself. For a hard-drive image it is just the
+    one file wanted from inside it, read from the image on disk: an image can be many GB and
+    is never loaded whole. Any other file too big for memory is refused, not read."""
+    top = chain[0]
+    name = os.path.basename(top["source"].rstrip("/"))
+    if top["kind"] == "hdf" and len(chain) > 1:
+        from . import ags
+        path = chain[1]["inner_path"]
+        got = ags.read_image(top["source"], [path])
+        if path not in got:
+            raise ValueError(f"{path} couldn't be read from {name}; rescan it first")
+        return got[path], 1
+    size = os.path.getsize(top["source"])
+    if size > MAX_IN_MEMORY:
+        raise ValueError(f"{name} is {size / 2**30:.1f} GB, too big to read into memory")
+    with open(top["source"], "rb") as f:
+        return f.read(), 0
+
+
 def adf_bytes(cat, media_id):
     """The plain ADF for a catalogued floppy, unpacked from whatever holds it."""
     chain = []
@@ -180,9 +204,8 @@ def adf_bytes(cat, media_id):
         chain.append(m)
         m = cat.media_by_id(m["parent_id"]) if m["parent_id"] else None
     chain.reverse()                      # top-level file first
-    with open(chain[0]["source"], "rb") as f:
-        data = f.read()
-    for outer, inner in zip(chain, chain[1:]):
+    data, i = read_outermost(chain)
+    for outer, inner in zip(chain[i:], chain[i + 1:]):
         data = _open_inner(data, outer["kind"], inner["inner_path"])
     disk = chain[-1]
     adf = _unpack_floppy(disk["kind"], data)
