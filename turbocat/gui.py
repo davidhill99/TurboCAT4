@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QTreeView, QApplication, QChec
                                QTableView, QToolTip, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetItem)
 
 from . import APP_NAME, CONTACT, DONATE, LICENCE, VERSION
-from . import ags, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, stats
+from . import ags, amigaimg, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, stats
 from .bootblock import best_title
 from .catalogue import Catalogue, matches, search_words
 from . import coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
@@ -473,7 +473,7 @@ def generic_picture(kind, label):
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor(255, 255, 255))
     p.drawEllipse(QRectF(w / 2 - 80, 70, 160, 160))
-    sym = {"game": "game"}.get(kind) or next((ico for k, _, ico, _ in utilities._CAT_RE if k == kind),
+    sym = {"game": "game", "harddrive": "harddrive"}.get(kind) or next((ico for k, _, ico, _ in utilities._CAT_RE if k == kind),
                                              utilities.GENERAL[2])
     pm = icon(sym, 104)
     p.drawPixmap(int(w / 2 - 52), 98, pm)
@@ -736,11 +736,38 @@ class TuneModel(QAbstractTableModel):
         super().__init__()
         self.rows = []          # (music row, item)
         self.starred = set()    # favourites.tune_key of each favourite tune
+        self.sorted_by = None   # (column, descending) once sorted
 
     def set_rows(self, rows):
         self.beginResetModel()
         self.rows = rows
+        if self.sorted_by is not None:
+            self._order()
         self.endResetModel()
+
+    def _order(self):
+        col, down = self.sorted_by
+        self.rows.sort(key=lambda row: self.sort_value(row, col), reverse=down)
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        if column < 0:
+            return
+        self.sorted_by = (column, order == Qt.SortOrder.DescendingOrder)
+        self.layoutAboutToBeChanged.emit()
+        was = self.persistentIndexList()
+        held = [self.rows[i.row()] for i in was]
+        self._order()
+        place = {id(row): n for n, row in enumerate(self.rows)}
+        self.changePersistentIndexList(was, [self.index(place[id(r)], i.column()) for r, i in zip(held, was)])
+        self.layoutChanged.emit()
+
+    @staticmethod
+    def sort_value(row, col):
+        r, it = row
+        if col == 0:
+            return TuneModel.title(r).lower()
+        return [None, TuneModel.artist(r).lower(), r["fmt"], r["duration"] or 0, r["size"] or 0,
+                it.number, r["shown"].lower()][col]
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -802,8 +829,7 @@ class TuneModel(QAbstractTableModel):
                     r["fmt"] + (" (in a program)" if r["length"] else ""),
                     length, _short_size(r["size"] or 0), f"#{it.number:04d}", r["shown"]][col]
         if role == SORT_ROLE:
-            return [self.title(r).lower(), self.artist(r).lower(), r["fmt"], dur or 0, r["size"] or 0,
-                    it.number, r["shown"].lower()][col]
+            return self.sort_value((r, it), col)
         if role == Qt.ItemDataRole.ToolTipRole:
             name = "" if self.named(r) else "\n(no song name in the tune: this is its file name)"
             by = f"\nby {self.artist(r)}" if self.artist(r) else ""
@@ -827,6 +853,13 @@ class TuneModel(QAbstractTableModel):
     def refresh(self):
         if self.rows:
             self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, 0))
+
+
+class TuneProxy(QSortFilterProxyModel):
+    """Has the TuneModel sort itself: Qt would ask Python about every comparison (4 seconds for a
+    hard disk's 6,000 tunes)."""
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        self.sourceModel().sort(column, order)
 
 
 class RowDelegate(QStyledItemDelegate):
@@ -1939,15 +1972,46 @@ RECHECK_TIP = ("Look again at just this (for a set, all its disks) and the folde
                "everything (Shift+F5)")
 
 
+def on_star(view, index):
+    """Is the mouse on the star at the start of this row of a list of games?"""
+    pos = view.viewport().mapFromGlobal(QCursor.pos())
+    r = view.visualRect(index.siblingAtColumn(0))
+    return r.contains(pos) and pos.x() - r.left() <= 24
+
+
 class DiskGamesModel(QAbstractTableModel):
     """What a hard disk's AGS2 menu offers (ags.py): its title, then what it is and its year (the
     rest is in its tooltip, and found by the search)."""
     KINDS = {"Game": "", "Demo": "Demo", "DiskMag": "Disk mag", "MusicDisk": "Music disk",
-             "WHDLoad": "WHDLoad folder"}
+             "WHDLoad": "WHDLoad folder", "Module": "Module"}
+    # What the chooser above the list calls each kind, in its order (any others follow)
+    CHOICES = {"Game": "Games", "Demo": "Demos", "DiskMag": "Disk magazines", "MusicDisk": "Music disks",
+               "Module": "Music modules", "WHDLoad": "WHDLoad folders"}
 
-    def __init__(self):
+    def __init__(self, show_disk=False):
         super().__init__()
         self.games = []
+        self.starred = set()           # favourites.load: which have a filled star
+        self.show_disk = show_disk     # games from several disks (Favourites): say which each is on
+
+    @staticmethod
+    def module(r, mid, source):
+        """A music module on the disk (a row of the music table), as an entry of the list."""
+        dur = r["duration"]
+        length = ("can't play" if r["fmt"] not in music.PLAYABLE or (dur is not None and dur <= 0)
+                  else music.fmt_time(dur) if dur else "")
+        return {"title": TuneModel.title(r), "kind": "Module", "name": r["file"], "quiet": False,
+                "entry": "", "picture": "", "mid": mid, "source": source, "row": r,
+                "info": {"length": length, "format": r["fmt"], "developer": TuneModel.artist(r)}}
+
+    @staticmethod
+    def key(g):
+        return favs.tune_key(g["row"]) if g["kind"] == "Module" else favs.game_key(g["source"], g)
+
+    def set_starred(self, starred):
+        self.starred = starred
+        if self.games:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self.games) - 1, 0))
 
     def set_games(self, games):
         self.beginResetModel()
@@ -1967,14 +2031,19 @@ class DiskGamesModel(QAbstractTableModel):
     @classmethod
     def facts(cls, g):
         i = g["info"]
-        return " · ".join(x for x in (cls.kind_name(g), i.get("released", "")[:4]) if x)
+        return " · ".join(x for x in (cls.kind_name(g), i.get("released", "")[:4] or i.get("length", "")) if x)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
         g = self.games[index.row()]
         if role == Qt.ItemDataRole.DisplayRole:
-            return g["title"] if index.column() == 0 else self.facts(g)
+            if index.column() == 0:
+                return g["title"]
+            on = os.path.splitext(os.path.basename(g["source"]))[0] if self.show_disk else ""
+            return " · ".join(x for x in (self.facts(g), on) if x)
+        if role == Qt.ItemDataRole.DecorationRole and index.column() == 0:
+            return QIcon(icon("star" if self.key(g) in self.starred else "star-off", 16))
         if role == Qt.ItemDataRole.ForegroundRole and index.column() == 1:
             return C["ink-muted"]
         if role == Qt.ItemDataRole.ToolTipRole:
@@ -1984,6 +2053,9 @@ class DiskGamesModel(QAbstractTableModel):
                 if i.get(k)]
             if i.get("folder"):
                 lines.append(f"WHDLoad folder: {i['folder']}")
+            if g["kind"] == "Module":
+                lines = [g["title"], f"{i['format']} module: {g['name']}"]
+            lines.append("Click the star (or press Ctrl+D) to make it a favourite")
             return "\n".join(lines)
         if role == Qt.ItemDataRole.UserRole:
             return g
@@ -1991,6 +2063,7 @@ class DiskGamesModel(QAbstractTableModel):
             i = g["info"]
             return " ".join([g["title"], g["name"], self.kind_name(g),
                              "disk magazine" if g["kind"] == "DiskMag" else ""] + [i.get(k, "") for k in (
+                "format",
                 "developer", "group", "publisher", "released", "hardware", "language", "country")])
         return None
 
@@ -1999,18 +2072,26 @@ class DiskGamesFilter(QSortFilterProxyModel):
     """Every word typed must be found (in the title, maker, year, hardware...), as in the main search."""
     def __init__(self):
         super().__init__()
-        self.words = []
+        self.words, self.kind, self.favourites = [], "", False
 
-    def set_text(self, text):
-        if hasattr(self, "beginFilterChange"):            # Qt 6.9 and later
+    def set_text(self, text, kind="", favourites=False):
+        """Show what matches `text`, of one kind only if given, and only the starred if asked."""
+        new = not hasattr(self, "beginFilterChange")      # before Qt 6.9
+        if not new:
             self.beginFilterChange()
-            self.words = search_words(text)
+        self.words, self.kind, self.favourites = search_words(text), kind, favourites
+        if not new:
             self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
         else:
-            self.words = search_words(text)
             self.invalidateRowsFilter()
 
     def filterAcceptsRow(self, row, parent):
+        model = self.sourceModel()
+        g = model.games[row]
+        if self.kind and g["kind"] != self.kind:
+            return False
+        if self.favourites and model.key(g) not in model.starred:
+            return False
         if not self.words:
             return True
         text = self.sourceModel().index(row, 0, parent).data(Qt.ItemDataRole.UserRole + 1)
@@ -2199,6 +2280,25 @@ class DetailsPanel(QFrame):
         self.games_filter.setAccessibleName("Search the games on this disk")
         self.games_filter.setFont(ui_font(13))
         v.addWidget(self.games_filter)
+        self.games_row = QWidget()
+        gr = QHBoxLayout(self.games_row)
+        gr.setContentsMargins(0, 0, 0, 0)
+        gr.setSpacing(8)
+        self.games_kind = QComboBox()
+        self.games_kind.setFont(ui_font(13))
+        self.games_kind.setMinimumHeight(32)
+        self.games_kind.setAccessibleName("Which kind to list")
+        self.games_kind.currentIndexChanged.connect(lambda _: self._filter_games(self.games_filter.text()))
+        self.games_favs = QPushButton("Favourites")
+        self.games_favs.setObjectName("segment")
+        self.games_favs.setCheckable(True)
+        self.games_favs.setIcon(QIcon(icon("star", 16)))
+        self.games_favs.setFont(ui_font(12, QFont.Weight.DemiBold))
+        self.games_favs.setToolTip("Only your favourites on this disk (click a star in the list, or press Ctrl+D)")
+        self.games_favs.toggled.connect(lambda _: self._filter_games(self.games_filter.text()))
+        gr.addWidget(self.games_kind, 1)
+        gr.addWidget(self.games_favs)
+        v.addWidget(self.games_row)
         self.games_model = DiskGamesModel()
         self.games_proxy = DiskGamesFilter()
         self.games_proxy.setSourceModel(self.games_model)
@@ -2217,8 +2317,23 @@ class DetailsPanel(QFrame):
         gh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.games.setToolTip("Double-click a game (or select it and press Enter) to start just that one")
         self.on_play_game = None     # start one of them (set by the window)
+        self.on_play_tunes = on_play
+        self.on_star_tune = None     # star / unstar a module in the list (set by the window)
+        self.on_stars = None         # a game was starred or unstarred (set by the window)
+        self.games.setIconSize(QSize(16, 16))
         self.games.activated.connect(self._play_game)
+        self.games.clicked.connect(self._game_clicked)
+        self.games.selectionModel().currentRowChanged.connect(
+            lambda cur, _: self.show_game_picture(cur.data(Qt.ItemDataRole.UserRole) if cur.isValid() else None))
         v.addWidget(self.games)
+        self.game_picture = PictureView()      # the chosen game's own screenshot, from the disk
+        self.game_picture.hide()
+        v.addWidget(self.game_picture)
+        self._game_wanted = None
+        self._game_at_top = False
+        self._game_timer = QTimer(self, singleShot=True, interval=120)
+        self._game_timer.timeout.connect(self._read_game_picture)
+        self._game_pics = {}
         self.games_note = _wrap_label("", ui_font(12), "muted")
         v.addWidget(self.games_note)
         self.games_reader = None     # reading a list from an image catalogued before lists were kept
@@ -3096,7 +3211,7 @@ class DetailsPanel(QFrame):
     def _fill_tunes(self, item):
         self.tunes.clear()
         self.tune_rows = self.cat.db.execute(
-            "SELECT * FROM music WHERE key=? ORDER BY rowid", (item.key,)).fetchall() if item.music else []
+            "SELECT * FROM music WHERE key=? ORDER BY rowid", (item.key,)).fetchall() if item.music and item.type != "HDF" else []     # (a hard disk's: _fill_games)
         for i, r in enumerate(self.tune_rows):
             name = r["file"].rsplit("/", 1)[-1]
             title = r["title"] or re.sub(r"^(mod|med|xm|s3m)\.", "", name, flags=re.I)
@@ -3135,35 +3250,149 @@ class DetailsPanel(QFrame):
             reading = bool(job)
         if not m["parent_id"] and m["kind"] in emulator.HDF_KINDS and not reading:
             games = games + ags.whd_folders(self.cat, mid, games)
-        if mid != self.games_mid:
-            self.games_filter.clear()
+        games = [dict(g, mid=mid, source=m["source"]) for g in games]
+        if m["kind"] == "hdf" and not m["parent_id"]:
+            games += sorted((DiskGamesModel.module(r, mid, m["source"]) for r in self.cat.db.execute(
+                "SELECT * FROM music WHERE key=? ORDER BY rowid", (pictures.item_key(m),))),
+                key=lambda g: g["title"].lower())
+        new_disk = mid != self.games_mid
         self.games_mid = mid
+        self._fill_kinds(games, keep=not new_disk)
+        if new_disk:
+            self.games_filter.clear()
+            self.games_favs.setChecked(False)
+        at = self.games.verticalScrollBar().value() if not new_disk else 0
+        self.show_game_picture(None)
+        self.games_model.starred = favs.load(self.cat)
         self.games_model.set_games(games)
         n = len(games)
         kinds = {g["kind"] for g in games}
         word = ("WHDLOAD GAMES" if kinds == {"WHDLoad"} else "GAMES" if kinds <= {"Game", "WHDLoad"}
+                else "MUSIC" if kinds == {"Module"} else "GAMES, DEMOS AND MUSIC" if "Module" in kinds
                 else "GAMES AND DEMOS")
         self.games_label.setText(f"{word} ON THIS DISK · {n:,} · DOUBLE-CLICK TO PLAY" if n
                                  else "GAMES ON THIS DISK")
         self.games_note.setText("Reading the list of games from the disk…" if reading else "")
         for w in (self.games_label, self.games_note):
             w.setVisible(bool(n) or reading)
-        for w in (self.games_filter, self.games):
+        for w in (self.games_filter, self.games, self.games_row):
             w.setVisible(bool(n))
         if n:
             row_h = max(self.games.sizeHintForRow(0), 22)
             self.games.setFixedHeight(min(n, 12) * row_h + 10)
             self._filter_games(self.games_filter.text())
+            self.games.verticalScrollBar().setValue(at)
+
+    def _fill_kinds(self, games, keep):
+        """The chooser above the list: everything, or one kind of thing on the disk."""
+        counts = {}
+        for g in games:
+            counts[g["kind"]] = counts.get(g["kind"], 0) + 1
+        names = DiskGamesModel.CHOICES
+        order = [k for k in names if k in counts] + sorted(k for k in counts if k not in names)
+        was = self.games_kind.currentData() if keep else ""
+        self.games_kind.blockSignals(True)
+        self.games_kind.clear()
+        self.games_kind.addItem(f"Everything ({len(games):,})", "")
+        for k in order:
+            self.games_kind.addItem(f"{names.get(k, k)} ({counts[k]:,})", k)
+        self.games_kind.setCurrentIndex(max(0, self.games_kind.findData(was)))
+        self.games_kind.blockSignals(False)
+        self.games_kind.setEnabled(len(order) > 1)
 
     def _play_game(self, index):
         g = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
-        if g is not None and self.on_play_game and self.games_mid:
+        if g is None or not self.games_mid:
+            return
+        if QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton and on_star(self.games, index):
+            return                   # two quick clicks on its star
+        if g["kind"] == "Module":    # in TurboCAT's player, carrying on down the list
+            shown = [self.games_proxy.index(i, 0).data(Qt.ItemDataRole.UserRole)
+                     for i in range(self.games_proxy.rowCount())]
+            rows = [x["row"] for x in shown if x["kind"] == "Module" and x["row"]["fmt"] in music.PLAYABLE]
+            key = favs.tune_key(g["row"])
+            at = next((i for i, r in enumerate(rows) if favs.tune_key(r) == key), None)
+            if at is None:
+                self.games_note.setText(f"{g['info']['format']} tunes can't be played yet")
+                self.games_note.show()
+            elif self.on_play_tunes:
+                self.on_play_tunes(rows, at)
+        elif self.on_play_game:
             self.on_play_game(self.games_mid, g)
 
+    def _game_clicked(self, index):
+        if index.column() == 0 and on_star(self.games, index):
+            self.star_game(index.data(Qt.ItemDataRole.UserRole))
+
+    def star_game(self, g=None):
+        """Star or unstar an entry of a hard disk's list (the chosen one, if none is given)."""
+        if g is None:
+            idx = self.games.currentIndex()
+            g = idx.data(Qt.ItemDataRole.UserRole) if idx.isValid() else None
+        if g is None:
+            return
+        if g["kind"] == "Module":
+            if self.on_star_tune:
+                self.on_star_tune(g["row"])
+            return
+        key = DiskGamesModel.key(g)
+        favs.set_favourite(self.cat, {key}, key not in favs.load(self.cat))
+        self.show_stars()
+        if self.on_stars:
+            self.on_stars(g)
+
+    def show_stars(self):
+        """The list's stars, after one has changed."""
+        self.games_model.set_starred(favs.load(self.cat))
+        if self.games_favs.isChecked():
+            self._filter_games(self.games_filter.text())
+
+    def show_game_picture(self, g, at_top=False):
+        """The screenshot the disk's menu has of this game, under the list (none: nothing), or
+        at the top in place of the disk's own picture."""
+        if self._game_at_top and self.item is not None:
+            self._show_picture(self.item)
+        self._game_at_top = at_top
+        self._game_wanted = g if g is not None and g["picture"] else None
+        if self._game_wanted is None:
+            self._game_timer.stop()
+            self.game_picture.hide()
+        else:
+            self._game_timer.start()
+
+    def _read_game_picture(self):
+        g = self._game_wanted
+        if g is None:
+            return
+        key = (g["source"], g["picture"])
+        if key not in self._game_pics:
+            try:
+                data = ags.read_image(g["source"], [g["picture"]])[g["picture"]]
+                img = amigaimg.square_pixels(*amigaimg.decode_iff(data))
+                self._game_pics[key] = pictures.picture_path(pictures._save_png(amigaimg.write_png(img)))
+            except Exception:
+                self._game_pics[key] = None
+        path = self._game_pics[key]
+        if self._game_at_top:
+            if path:
+                self.picture.set_picture(path)
+                self.picture.show()
+                self.pic_caption.setText(f"{_esc(g['title'])}: the picture in the disk's own menu")
+                self.pic_caption.show()
+            return
+        self.game_picture.setVisible(bool(path))
+        if path:
+            self.game_picture.set_picture(path)
+
     def _filter_games(self, text):
-        self.games_proxy.set_text(text)
+        kind, starred = self.games_kind.currentData() or "", self.games_favs.isChecked()
+        self.games_proxy.set_text(text, kind, starred)
         shown, n = self.games_proxy.rowCount(), self.games_model.rowCount()
         if self.games_note.text().startswith("Reading"):
+            return
+        if starred and not shown and not text.strip():
+            self.games_note.setText("No favourites here yet: click a star in the list, or press Ctrl+D.")
+            self.games_note.show()
             return
         self.games_note.setText(f"{shown:,} of {n:,} found" if text.strip() else "")
         self.games_note.setVisible(bool(text.strip()))
@@ -3313,6 +3542,10 @@ class DetailsPanel(QFrame):
                                          + _esc(_breakable(item.pic_from)))
             self.picture.show()
             self.pic_caption.show()
+        elif item.type == "HDF":
+            self.picture.set_picture(generic_picture("harddrive", "Hard disk"))
+            self.picture.show()
+            self.pic_caption.hide()
         elif item.game:
             self.picture.set_picture(generic_picture("game", "Game"))
             self.picture.show()
@@ -6000,7 +6233,31 @@ class MainWindow(QMainWindow):
         self.fav_tunes_btn.setFont(ui_font(12, QFont.Weight.DemiBold))
         self.fav_tunes_btn.setToolTip("Only your favourite tunes (star a tune with Ctrl+D, or click its note)")
         self.fav_tunes_btn.toggled.connect(lambda _: self.run_search())
+        self.tunes_from = QComboBox()
+        self.tunes_from.setFont(ui_font(12))
+        self.tunes_from.setMinimumHeight(30)
+        self.tunes_from.setAccessibleName("Whose tunes to list")
+        self.tunes_from.setToolTip("Whose tunes to list: a hard disk can have thousands, so they're left "
+                                   "out until you choose it")
+        self.tunes_from.currentIndexChanged.connect(
+            lambda _: self._fill_tunes(self.search.edit.text().strip()))
         res_row.addSpacing(8)
+        res_row.addWidget(self.tunes_from)
+        self.view_items = QPushButton("Items")
+        self.view_games = QPushButton("Games")
+        self.fav_group = QButtonGroup(self)
+        for b in (self.view_items, self.view_games):
+            b.setObjectName("segment")
+            b.setCheckable(True)
+            b.setFont(ui_font(12, QFont.Weight.DemiBold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda *_: self.run_search())
+            self.fav_group.addButton(b)
+            res_row.addWidget(b)
+        self.view_items.setChecked(True)
+        self.view_items.setToolTip("Your favourite disks and archives")
+        self.view_games.setToolTip("Your favourite games and demos on hard disks")
+        self.fav_games = []
         res_row.addWidget(self.fav_tunes_btn)
         res_row.addWidget(self.export_tunes_btn)
         sl.addLayout(res_row)
@@ -6057,7 +6314,7 @@ class MainWindow(QMainWindow):
         self.opening = self._make_opening()
 
         self.tune_model = TuneModel()
-        self.tune_proxy = QSortFilterProxyModel(self)
+        self.tune_proxy = TuneProxy(self)
         self.tune_proxy.setSourceModel(self.tune_model)
         self.tune_proxy.setSortRole(SORT_ROLE)
         self.tunes_table = QTableView()
@@ -6092,6 +6349,27 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.welcome)
         self.stack.addWidget(self.opening)
         self.stack.addWidget(self.tunes_table)
+        # Favourites › Games: the starred entries of hard disks' menus, started with a double-click
+        self.fav_model = DiskGamesModel(show_disk=True)
+        self.fav_proxy = DiskGamesFilter()
+        self.fav_proxy.setSourceModel(self.fav_model)
+        fv = self.fav_view = QTreeView()
+        fv.setObjectName("diskGames")
+        fv.setModel(self.fav_proxy)
+        fv.setHeaderHidden(True)
+        fv.setRootIsDecorated(False)
+        fv.setUniformRowHeights(True)
+        fv.setFont(ui_font(14))
+        fv.setIconSize(QSize(16, 16))
+        fv.setAllColumnsShowFocus(True)
+        fv.header().setStretchLastSection(False)
+        fv.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        fv.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        fv.activated.connect(self._play_fav_game)
+        fv.clicked.connect(lambda i: i.column() == 0 and on_star(fv, i)
+                           and self.details.star_game(i.data(Qt.ItemDataRole.UserRole)))
+        fv.selectionModel().currentRowChanged.connect(self._fav_game_changed)
+        self.stack.addWidget(fv)
         panel = QFrame()
         panel.setObjectName("panel")
         pl = QVBoxLayout(panel)
@@ -6102,6 +6380,8 @@ class MainWindow(QMainWindow):
         self.details.on_keep = self.keep_copy
         self.details.on_play_game = lambda mid, g: self.play_in_emulator([mid], game=g)
         self.details.on_favourite = self.toggle_favourite
+        self.details.on_star_tune = lambda r: self._star_tunes([r])
+        self.details.on_stars = self._game_starred
         self.details.on_recheck = lambda: self.recheck_items(
             list(self.details.item.members) if self.details.item is not None and self.details.item.members
             else [self.details.item_id] if self.details.item_id else [])
@@ -6506,6 +6786,7 @@ class MainWindow(QMainWindow):
 
     def _make_sets(self):
         self.set_rows, self.member_of, self.disk_no = make_set_items(self.all_items)
+        self.fav_games = ags.favourite_games(self.cat)
 
     def _grouped(self, shown, text):
         """Replace the disks of each multi-disk set with the set's own row (where its first
@@ -6577,7 +6858,15 @@ class MainWindow(QMainWindow):
     # -------------------------------------------------------------- favourites
     def toggle_favourite(self):
         """Star or unstar: the tune picked in the Tunes list, else the selected rows (a disk set's
-        row stars all its disks)."""
+        row stars all its disks). With a hard disk's list of games in use: the game chosen there."""
+        if self.details.games.hasFocus() and self.details.games.currentIndex().isValid():
+            self.details.star_game()
+            return
+        if self.stack.currentWidget() is self.fav_view:
+            idx = self.fav_view.currentIndex()
+            if idx.isValid():
+                self.details.star_game(idx.data(Qt.ItemDataRole.UserRole))
+            return
         if self.filter == "music" and self.tune_view and self.stack.currentWidget() is self.tunes_table:
             idx = self.tunes_table.currentIndex()
             if idx.isValid():
@@ -6588,6 +6877,58 @@ class MainWindow(QMainWindow):
         rows = [it for it in self.model.items if it.id in ids]
         if rows:
             self._star_items(rows, not all(it.favourite for it in rows))
+
+    def _game_starred(self, g):
+        on = DiskGamesModel.key(g) in favs.load(self.cat)
+        self.fav_games = ags.favourite_games(self.cat)
+        if self.stack.currentWidget() is self.fav_view:
+            self.run_search()
+        else:                        # (the list of games stays where it is)
+            self._fill_chips(*self._chips_from)
+            for b in (self.view_items, self.view_games):
+                b.setVisible(self.filter == "favs" and bool(self.fav_games))
+            self.view_games.setText(f"Games  {len(self.fav_games):,}")
+        self.result_label.setText(("Added to" if on else "Removed from") + f" favourites: {g['title']}")
+
+    def _fill_fav_games(self, text):
+        """Favourites › Games: what is starred on hard disks."""
+        idx = self.fav_view.currentIndex()
+        was = DiskGamesModel.key(idx.data(Qt.ItemDataRole.UserRole)) if idx.isValid() else None
+        self.fav_model.starred = favs.load(self.cat)
+        self.fav_model.set_games(self.fav_games)
+        self.fav_proxy.set_text(text)
+        n = self.fav_proxy.rowCount()
+        self.result_label.setText(_n(n, "favourite game") + (f" matching “{text}”" if text else
+                                                             " on hard disks · double-click to play"))
+        if not n:
+            self.message.setText(f"No favourite games match “{text}”.")
+            self.stack.setCurrentWidget(self.message)
+            return
+        self.stack.setCurrentWidget(self.fav_view)
+        rows = [self.fav_proxy.index(i, 0) for i in range(n)]
+        self.fav_view.setCurrentIndex(next(
+            (i for i in rows if DiskGamesModel.key(i.data(Qt.ItemDataRole.UserRole)) == was), rows[0]))
+
+    def _fav_game_changed(self, current, _previous=None):
+        """Show the disk the chosen game is on, and the game's screenshot."""
+        g = current.data(Qt.ItemDataRole.UserRole) if current.isValid() else None
+        if g is None:
+            return
+        it = next((x for x in self.all_items if x.id == g["mid"]), None)
+        if it is not None and (self.details.item is None or self.details.item.id != it.id):
+            self.current_id = it.id
+            self.details.show_item(it)
+        self.details.show_game_picture(g, at_top=True)
+        self.play_top.setText("Play")
+        self.play_top.setEnabled(True)
+        self.play_top.setToolTip("Start this game")
+
+    def _play_fav_game(self, index):
+        g = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
+        if g is None or (QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton
+                         and on_star(self.fav_view, index)):
+            return
+        self.play_in_emulator([g["mid"]], game=g)
 
     def _star_items(self, rows, on):
         by_id = {it.id: it for it in self.all_items}
@@ -6615,6 +6956,7 @@ class MainWindow(QMainWindow):
         else:
             self.tune_model.refresh()
         self.player_bar.show_star()
+        self.details.show_stars()
         self.result_label.setText(("Added to" if on else "Removed from") + " favourite tunes: "
                                   + TuneModel.title(tunes[0]))
         self.tv_timer.start()
@@ -6914,6 +7256,9 @@ class MainWindow(QMainWindow):
     def play_selected(self):
         """Double-click / Ctrl+P: a tune on its own plays in TurboCAT's player; disks start in
         the emulator."""
+        if self.stack.currentWidget() is self.fav_view:       # Favourites › Games
+            self._play_fav_game(self.fav_view.currentIndex())
+            return
         ids = self.selected_ids()
         chosen = [it for it in self.model.items if it.id in set(ids)]
         ids = self._expand(ids)
@@ -7037,6 +7382,7 @@ class MainWindow(QMainWindow):
     def _fill_chips(self, matched, everything=None):
         """Show each chip's count within the current search; hide empty ones.
         matched: what the list shows (spares hidden); everything: spares too."""
+        self._chips_from = (matched, everything)
         for key, (b, label) in self.chips.items():
             hits = [it for it in matched if FILTER_TEST[key](it)
                     and (key == "empty" or it.status != "empty")]   # empty files: only under Empty
@@ -7045,6 +7391,9 @@ class MainWindow(QMainWindow):
                 b.setText(f"{label}  {n:,}")
             else:
                 n = len(hits)
+                if key == "favs":                 # and the starred games on hard disks
+                    words = search_words(self.search.edit.text().strip())
+                    n += sum(1 for g in self.fav_games if not words or matches(words, g["title"], g["name"]))
                 b.setText(f"{label}  {n:,}")
             if key in self.more_keys:
                 self.more_actions[key].setText(f"{label.strip()}  {n:,}")
@@ -8498,6 +8847,13 @@ class MainWindow(QMainWindow):
         self.group_btn.setVisible(not (music_view and self.tune_view) and self.filter != "dups")
         self.export_tunes_btn.setVisible(music_view and self.tune_view)
         self.fav_tunes_btn.setVisible(music_view and self.tune_view)
+        self.tunes_from.setVisible(music_view and self.tune_view and self._fill_tunes_from())
+        favs_view = self.filter == "favs" and bool(self.fav_games)
+        for b in (self.view_items, self.view_games):
+            b.setVisible(favs_view)
+        self.view_games.setText(f"Games  {len(self.fav_games):,}")
+        if favs_view and not shown and not text:
+            self.view_games.setChecked(True)            # only games are starred
         if not self.all_items and self.loading:
             self.stack.setCurrentWidget(self.opening)
         elif not self.all_items and self.worker is not None:
@@ -8507,6 +8863,8 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.welcome)
         elif music_view and self.tune_view:
             self._fill_tunes(text)
+        elif favs_view and self.view_games.isChecked():
+            self._fill_fav_games(text)
         elif not shown and text and self.filter != "all":
             self.message.setText(f"No {label.lower()} among the items that match “{text}”.")
             self.stack.setCurrentWidget(self.message)
@@ -8525,6 +8883,23 @@ class MainWindow(QMainWindow):
         (self.view_tunes if on else self.view_disks).setChecked(True)
         self.run_search()
 
+    def _fill_tunes_from(self):
+        """The chooser of whose tunes to list: all but the hard disks' (which can have thousands),
+        everything, or one hard disk's. False when no hard disk has music."""
+        hds = [it for it in self.all_items if it.type == "HDF" and it.music and not it.spare_of]
+        want = [("All but hard disks", ""), ("All disks", "all")] + [
+            (f"{it.title} ({it.music:,})", it.key) for it in hds]
+        if [(self.tunes_from.itemText(i), self.tunes_from.itemData(i))
+                for i in range(self.tunes_from.count())] != want:
+            was = self.tunes_from.currentData()
+            self.tunes_from.blockSignals(True)
+            self.tunes_from.clear()
+            for label, data in want:
+                self.tunes_from.addItem(label, data)
+            self.tunes_from.setCurrentIndex(max(0, self.tunes_from.findData(was)))
+            self.tunes_from.blockSignals(False)
+        return bool(hds)
+
     def _fill_tunes(self, text):
         """Every tune found, or those whose name, format, file or disk matches the search."""
         self.tune_model.starred = {k for k in favs.load(self.cat) if k[0] == "tune"}
@@ -8533,10 +8908,15 @@ class MainWindow(QMainWindow):
             by_key.setdefault(it.key, it)
         rows = []
         words = search_words(text)
+        only = self.tunes_from.currentData() or ""
         for key, tunes in pictures.music_by_key(self.cat).items():
             it = by_key.get(key)
             if it is None:
                 continue
+            if only not in ("", "all") and key != only:
+                continue
+            if only == "" and it.type == "HDF" and not self.fav_tunes_btn.isChecked():
+                continue                  # (a starred one is listed wherever it is)
             for r in tunes:
                 if words and not matches(words, r["title"], TuneModel.artist(r), r["file"], r["shown"],
                                          r["fmt"], it.file, it.title):

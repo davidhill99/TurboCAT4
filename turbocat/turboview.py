@@ -162,7 +162,7 @@ def export(cat, items, folder):
     with open(tmp["TurboCAT.mus"], "w", **enc) as mus:
         for key, rs in tunes.items():
             it = by_key.get(key)
-            if it is None:
+            if it is None or it.type == "HDF":      # thousands on a hard disk the Amiga can't look into
                 continue
             for r in rs:
                 dur = r["duration"] if r["duration"] and r["duration"] > 0 else 0

@@ -18,6 +18,18 @@ What changed in each release, newest first. Work not yet in a numbered release i
   files are common tools found on thousands of disks. Now it looks at up to 50 other disks per
   file and remembers each disk it has already traced. In a test catalogue built like this one,
   choosing it went from 8.7 seconds to 0.1
+- **New: favourite games on a hard disk.** Each entry in the list of a hard disk's games (such as
+  AmigaVision's) has a star: click it, or press Ctrl+D. A Favourites button above the list shows
+  only the starred ones, and the main Favourites filter has a Games view of them all, with each
+  game's picture: double-click one to start it. They stay favourites when an emulator writes to
+  the disk
+- **New: the music on a hard disk.** TurboCAT now finds the modules on hard disk images (6,359 on
+  AmigaVision). The list of games has a chooser (Games, Demos, Disk magazines, Music disks, Music
+  modules...), and modules play in TurboCAT's own player, read straight from the disk. The Tunes
+  view has a chooser too: hard disks' tunes are left out until you choose them
+- **New: AmigaVision shows its own logo**, not "Game: no picture of this one yet"; other hard disks
+  show a hard disk. Choosing a game in the list shows the picture the disk's menu has of it
+- Sorting a long list of tunes is quicker
 - **New: FS-UAE starts AmigaVision and its games too.** Play on a hard disk that Amiberry (or
   WinUAE) has a configuration for, such as AmigaVision's default.uae, offered only that
   emulator for one game. FS-UAE has no configuration of its own for such a disk, so TurboCAT now

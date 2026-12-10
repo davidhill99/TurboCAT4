@@ -9,6 +9,7 @@ AGS2 keeps its menu as folders of small files on the disk:
 A menu entry can be in many menus (by title, by year, charts); each launch script counts once.
 AmigaVision starts one of them at boot when MiSTer:ags_boot holds its RunQuiet name.
 """
+import contextlib
 import os
 import posixpath
 import re
@@ -165,23 +166,34 @@ def _dos_reader(blk):
     return read
 
 
-def read_image(hdf, paths):
-    """{path: bytes} for these paths ('DH0:AGS2/...', or no drive for a bare partition) read from
-    the image, which is opened read-only. Paths that can't be read are left out."""
+@contextlib.contextmanager
+def open_image(hdf):
+    """with open_image(hdf) as read: read(path) is one file's bytes ('DH0:AGS2/...', or no drive
+    for a bare partition). The image is opened read-only and never loaded whole."""
     vols, raw = _volumes(hdf)
-    out = {}
+
+    def read(path):
+        drive, _, rest = path.rpartition(":")
+        reader = vols.get(drive.upper())
+        if reader is None:
+            raise FileNotFoundError(path)
+        return reader(rest)
     try:
-        for p in paths:
-            drive, _, rest = p.rpartition(":")
-            reader = vols.get(drive.upper())
-            if reader is None:
-                continue
-            try:
-                out[p] = reader(rest)
-            except Exception:
-                pass
+        yield read
     finally:
         raw.close()
+
+
+def read_image(hdf, paths):
+    """{path: bytes} for these paths read from the image (open_image). Paths that can't be read
+    are left out."""
+    out = {}
+    with open_image(hdf) as read:
+        for p in paths:
+            try:
+                out[p] = read(p)
+            except Exception:
+                pass
     return out
 
 
@@ -224,6 +236,34 @@ def load(cat, mid):
         return []
     cat.set_disk_games(mid, games)
     return games
+
+
+def favourite_games(cat):
+    """The starred entries of every hard disk's list (favourites.game_key), by title, each with
+    its disk's id ("mid") and file ("source")."""
+    from . import favourites
+    keys = [k for kind, k in favourites.load(cat) if kind == "game"]
+    if not keys:
+        return []
+    disks = {}                                     # file name -> disk: one that is there, if any is
+    for m in cat.db.execute("SELECT id, source FROM media WHERE parent_id IS NULL AND kind='hdf' ORDER BY number"):
+        name = os.path.basename(m["source"])
+        if name not in disks or not os.path.exists(disks[name]["source"]):
+            disks[name] = m
+    by_disk = {}
+    for key in keys:
+        name, kind, what = key.split("/", 2)
+        if name in disks:
+            by_disk.setdefault(disks[name]["id"], (disks[name], set()))[1].add((kind, what))
+    out = []
+    for m, wanted_here in by_disk.values():
+        games = cat.disk_games(m["id"]) or []
+        if any(kind == "WHDLoad" for kind, _ in wanted_here):
+            games = games + whd_folders(cat, m["id"], games)
+        out += [dict(g, mid=m["id"], source=m["source"]) for g in games
+                if (g["kind"], g["name"]) in wanted_here]
+    out.sort(key=lambda g: g["title"].lower())
+    return out
 
 
 # ---------------------------------------------------------------- WHDLoad folders it doesn't list

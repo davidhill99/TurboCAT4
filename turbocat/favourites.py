@@ -4,8 +4,10 @@ Stored in the catalogue by content (an item's fingerprint, a tune's place in it)
 stays a favourite when files are renamed, moved or rescanned. TurboView gets them too.
 """
 
+import os
+
 SCHEMA = """CREATE TABLE IF NOT EXISTS favourites (
-    kind  TEXT NOT NULL,      -- 'item' or 'tune'
+    kind  TEXT NOT NULL,      -- 'item', 'tune' or 'game'
     key   TEXT NOT NULL,
     added REAL,
     PRIMARY KEY (kind, key)
@@ -23,6 +25,12 @@ def item_key(key):
 def tune_key(row):
     """A tune: its item's key, its file and (for tunes inside a program) where it starts."""
     return ("tune", f"{row['key']}|{row['file']}|{row['offset'] or 0}")
+
+
+def game_key(source, game):
+    """One game or demo on a hard disk's menu (ags.py). Known by the image's file name, not its
+    contents: an emulator writes to a hard disk, so those change each time it is used."""
+    return ("game", f"{os.path.basename(source)}/{game['kind']}/{game['name']}")
 
 
 def load(cat):

@@ -333,9 +333,92 @@ def music_by_key(cat):
     return out
 
 
+MAX_MODULE = 32_000_000
+
+
+def _logo(content):
+    """An AGS2 disk's logo from its menu's "About" picture: the banner, without the list of
+    controls under it."""
+    d = amigaimg.decode_iff(content)
+    if not d:
+        return None
+    img, info = d
+    if (img.width, img.height) == (320, 128):
+        img = amigaimg.Image(img.width, 72, img.rgba[:img.width * 72 * 4])
+    return amigaimg.square_pixels(img, info)
+
+
+def find_on_hdf(cat, m, inside=None, stop=lambda: False):
+    """What find_on_item finds, for a hard disk image: the logo in its AGS2 menu (AmigaVision) and
+    the music modules, known by their names. Its files are read one at a time from the image
+    (read-only); the floppies and archives inside it aren't looked into."""
+    found = {"icon": None, "icon_from": "", "pic": None, "pic_from": "", "music": []}
+    from . import ags
+    logo, tunes = None, []
+    for path, size in cat.db.execute(
+            "SELECT path, size FROM files WHERE media_id=? AND is_dir=0 ORDER BY path", (m["id"],)):
+        top = ags.root(path)
+        if top and logo is None and path.lower() == (top + "About.iff").lower():
+            logo = path
+        if music.NAME_HINT.search(path) and 600 <= (size or 0) <= MAX_MODULE:
+            tunes.append(path)
+    with ags.open_image(m["source"]) as read:
+        if logo:
+            try:
+                found["pic"] = _logo(read(logo))
+                found["pic_from"] = logo
+            except Exception:
+                pass
+        for i, path in enumerate(tunes):
+            if stop():
+                raise Stopped()
+            if inside and i % 25 == 0:
+                inside(i, len(tunes), path.rsplit("/", 1)[-1])
+            try:
+                content = read(path)
+            except Exception:
+                continue
+            tune = music.identify(path, content)
+            if tune:
+                found["music"].append({"media_id": m["id"], "file": path, "shown": path,
+                                       "fmt": tune[0], "title": tune[1], "size": len(content)})
+    return found
+
+
+def _hdf_changed(cat, m):
+    """An emulator writes to a hard disk image, so its fingerprint (the key of what is known about
+    it) changes. Carry its favourites over from the old one, and return what was worked out about
+    its tunes: {(file, size): (duration, title, artist, info_v)}."""
+    from . import favourites
+    metas, key = f"hdf_key:{m['source']}", item_key(m)
+    old = cat.get_meta(metas)
+    known = {}
+    if old and old != key:
+        known = {(r["file"], r["size"]): (r["duration"], r["title"], r["artist"], r["info_v"])
+                 for r in cat.db.execute("SELECT * FROM music WHERE key=? AND duration IS NOT NULL", (old,))}
+        favourites.load(cat)                      # (makes the table)
+        # another image may still have the old contents: then both keep the favourites
+        copied = cat.db.execute("SELECT 1 FROM media WHERE sha1=? LIMIT 1", (old,)).fetchone() is not None
+        cat.db.execute("INSERT OR IGNORE INTO favourites (kind, key, added) SELECT kind, ? || substr(key, ?), "
+                       "added FROM favourites WHERE key=? OR (kind='tune' AND substr(key, 1, ?)=?)",
+                       (key, len(old) + 1, old, len(old) + 1, old + "|"))
+        if not copied:
+            cat.db.execute("DELETE FROM favourites WHERE key=? OR (kind='tune' AND substr(key, 1, ?)=?)",
+                           (old, len(old) + 1, old + "|"))
+            cat.db.execute("DELETE FROM music WHERE key=?", (old,))
+    if old != key:
+        cat.set_meta(metas, key)                  # (commits)
+    return known
+
+
 def module_data(cat, row):
     """The bytes of one module listed in the music table."""
-    data = extract_file(cat, row["media_id"], row["file"])
+    mid = row["media_id"]
+    if cat.media_by_id(mid) is None:              # the same disk, catalogued again since
+        m = cat.db.execute("SELECT id FROM media WHERE sha1=? AND parent_id IS NULL",
+                           (row["key"],)).fetchone()
+        mid = m["id"] if m else mid
+    data = extract_file(cat, mid, row["file"])
     if row["length"]:
         data = data[row["offset"]:row["offset"] + row["length"]]
     return data
@@ -369,6 +452,7 @@ def measure_music(cat, progress=None, stop=lambda: False):
         if stop():
             break
         files = {}
+        image = None
         try:
             chain = []
             m = cat.media_by_id(mid)
@@ -376,16 +460,26 @@ def measure_music(cat, progress=None, stop=lambda: False):
                 chain.append(m)
                 m = cat.media_by_id(m["parent_id"]) if m["parent_id"] else None
             chain.reverse()
-            files = {fe.path: fe for fe in _files_in(chain[-1]["kind"], _container_data(cat, chain),
-                                                     chain[-1]["source"]) if fe.read}
+            if len(chain) == 1 and chain[0]["kind"] == "hdf":
+                from . import ags               # thousands of tunes: read one at a time
+                image = ags.open_image(chain[0]["source"])
+                read = image.__enter__()
+                files = {r["file"]: functools.partial(read, r["file"]) for r in tunes}
+            else:
+                files = {fe.path: fe.read for fe in _files_in(
+                    chain[-1]["kind"], _container_data(cat, chain), chain[-1]["source"]) if fe.read}
         except Exception:
-            pass
-        for r in tunes:
+            image = None
+        for n, r in enumerate(tunes):
+            if n % 20 == 19:
+                cat.db.commit()                 # never long holding up the window's own changes
+                if image is not None and stop():
+                    break
             secs, title, artist = -1.0, r["title"] or "", r["artist"] or ""
-            fe = files.get(r["file"])
-            if fe is not None and r["fmt"] in music.PLAYABLE:
+            get = files.get(r["file"])
+            if get is not None and r["fmt"] in music.PLAYABLE:
                 try:
-                    data = fe.read()
+                    data = get()
                     if r["length"]:
                         data = data[r["offset"]:r["offset"] + r["length"]]
                     mod = music.open_module(data)
@@ -403,6 +497,8 @@ def measure_music(cat, progress=None, stop=lambda: False):
             if progress:
                 progress(done, len(rows), None)
         cat.db.commit()
+        if image is not None:
+            image.__exit__(None, None, None)
     return {"measured": done}
 
 
@@ -416,6 +512,10 @@ def extract_file(cat, media_id, path):
     if not chain:
         raise ValueError("the disk is no longer in the catalogue; rescan it")
     chain.reverse()
+    if len(chain) == 1 and chain[0]["kind"] == "hdf":      # many GB: only that file is read
+        from . import ags
+        with ags.open_image(chain[0]["source"]) as read:
+            return read(path)
     data = _container_data(cat, chain)
     for fe in _files_in(chain[-1]["kind"], data, chain[-1]["source"]):
         if fe.path == path and fe.read:
@@ -439,7 +539,7 @@ def build(cat, progress=None, stop=lambda: False):
     # icon_from is set (possibly to '') once the disk itself has been looked through
     done = {r["key"] for r in cat.db.execute("SELECT key FROM thumbs WHERE icon_from IS NOT NULL")}
     todo = [m for m in cat.db.execute("SELECT * FROM media WHERE parent_id IS NULL ORDER BY number")
-            if item_key(m) not in done and m["kind"] != "hdf"]
+            if item_key(m) not in done and (m["kind"] != "hdf" or os.path.isfile(m["source"]))]
     found = looked = 0
     stopped = False
     for i, m in enumerate(todo):
@@ -455,12 +555,20 @@ def build(cat, progress=None, stop=lambda: False):
             if progress and now - last[0] >= 0.25:
                 last[0] = now
                 progress(i, len(todo), m, (done, total, name))
+        known = {}
         try:
-            f = find_on_item(cat, m, inside, stop)
+            if m["kind"] == "hdf":
+                cat.db.commit()           # reading it takes a while: don't hold the window up
+                f = find_on_hdf(cat, m, inside, stop)
+                known = _hdf_changed(cat, m)
+            else:
+                f = find_on_item(cat, m, inside, stop)
         except Stopped:
             stopped = True
             break                         # not stored: looked through again next time
         except Exception:
+            if m["kind"] == "hdf":
+                continue                  # in use, perhaps: tried again next time
             f = {"icon": None, "pic": None, "icon_from": "", "pic_from": ""}
         _store(cat, item_key(m), f["icon"], f["icon_from"], f["pic"], f["pic_from"], "disk")
         cat.db.execute("DELETE FROM music WHERE key=?", (item_key(m),))
@@ -469,6 +577,11 @@ def build(cat, progress=None, stop=lambda: False):
             "VALUES (?,?,?,?,?,?,?,?,?)",
             [(item_key(m), t["media_id"], t["file"], t["shown"], t["fmt"], t["title"], t["size"],
               t.get("offset", 0), t.get("length")) for t in f.get("music", [])])
+        if known:
+            cat.db.executemany(
+                "UPDATE music SET duration=?, title=?, artist=?, info_v=? WHERE key=? AND file=? AND size=?",
+                [(*known[k], item_key(m), *k) for k in
+                 ((t["file"], t["size"]) for t in f.get("music", [])) if k in known])
         found += bool(f["icon"] or f["pic"])
         looked += 1
         if i % 20 == 19:
