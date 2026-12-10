@@ -18,6 +18,12 @@ What changed in each release, newest first. Work not yet in a numbered release i
   files are common tools found on thousands of disks. Now it looks at up to 50 other disks per
   file and remembers each disk it has already traced. In a test catalogue built like this one,
   choosing it went from 8.7 seconds to 0.1
+- **New: FS-UAE starts AmigaVision and its games too.** Play on a hard disk that Amiberry (or
+  WinUAE) has a configuration for, such as AmigaVision's default.uae, offered only that
+  emulator for one game. FS-UAE has no configuration of its own for such a disk, so TurboCAT now
+  gives it the Amiga that configuration describes: its chipset, processor, memory, Kickstart and
+  every drive (AmigaVision's Saves and Shared too), with TurboCAT's copy of the disk in place of
+  the original. Starting one game from AmigaVision's list works the same way in FS-UAE
 - **New: rewind and fast forward on the player.** The player bar has « 10s and 10s » buttons, and
   clicking or dragging along its progress bar jumps to that part of the tune. They work while a
   tune plays or is paused

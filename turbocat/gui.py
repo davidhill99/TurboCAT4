@@ -3926,6 +3926,12 @@ class PlayDialog(QDialog):
             names = [os.path.basename(self.hdf["source"])]
             self.hdf_configs = {e: emulator.configs_for(e, self.hdf["source"]) for e in ("amiberry", "winuae")
                                 if e in emulators and os.path.exists(self.hdf["source"])}
+            if "fs-uae" in emulators and os.path.exists(self.hdf["source"]):
+                # FS-UAE has no configuration of its own for such a disk: it takes Amiberry's or
+                # WinUAE's (AmigaVision's default.uae), with all its drives
+                self.hdf_configs["fs-uae"] = (
+                    emulator.configs_for("amiberry", self.hdf["source"])
+                    or emulator.configs_for("winuae", self.hdf["source"]))
         else:
             self.files, self.whdload, skipped, names = emulator.disk_files(cat, ids)
         self.roms = emulator.find_kickstarts()
@@ -4013,9 +4019,9 @@ class PlayDialog(QDialog):
             if not self.emu_box.count():
                 self.hdf_ok = False
                 v.addWidget(_wrap_label(
-                    "Starting one game needs the emulator's own configuration for this disk (for "
-                    "AmigaVision, its default.uae in Amiberry), and neither Amiberry nor WinUAE has one "
-                    "for it. Play on the disk itself starts it with its menu.", ui_font(12), "muted"))
+                    "Starting one game needs a configuration made for this disk (for AmigaVision, "
+                    "its default.uae in Amiberry), and neither Amiberry nor WinUAE has one for it. "
+                    "Play on the disk itself starts it with its menu.", ui_font(12), "muted"))
         self.emu_box.setCurrentIndex(max(0, self.emu_box.findData(last)))
         grid.addWidget(self.emu_box, 0, 1)
         grid.addWidget(QLabel("Amiga"), 1, 0)
@@ -4179,6 +4185,12 @@ class PlayDialog(QDialog):
                                   + (f"Kickstart: {rom}" if rom else "No Kickstart 3.1 ROM was found; Help › "
                                      "Check setup says where to get one."))
             return
+        if cfg and self.emu_box.currentData() == "fs-uae":
+            self.rom_note.setText(f"The Amiga is the one set up in the configuration made for this disk, "
+                                  f"{os.path.basename(cfg)} (its Kickstart, processor, memory and other drives "
+                                  "too), as near as FS-UAE has it, with TurboCAT's copy of the disk in place "
+                                  "of the original.")
+            return
         if cfg:
             self.rom_note.setText(f"The Amiga is the one set up in {emulator.NAMES[self.emu_box.currentData()]}'s "
                                   f"configuration for this disk, {os.path.basename(cfg)} (its other drives "
@@ -4236,8 +4248,13 @@ class PlayDialog(QDialog):
                 if use is None:
                     return                         # stopped
             cfg = self._hdf_config()
+            share = ("MiSTer", emulator.ags_boot(self.game)) if cfg and self.game is not None else None
+            if cfg and emu == "fs-uae":
+                emulator.launch(emulator.fsuae_hdf_command(self.emulators[emu], cfg, src, use, read_only,
+                                                           share, display, rom=self.roms.get("A1200")))
+                self.accept()
+                return
             if cfg:
-                share = ("MiSTer", emulator.ags_boot(self.game)) if self.game is not None else None
                 cfg = emulator.hdf_config(cfg, src, use, read_only, share=share)
             cmd = emulator.hdf_command(emu, self.emulators[emu], mdl, self.roms.get(mdl), use, read_only,
                                        emulator.hdf_geometry(self.hdf), config=cfg, display=display)

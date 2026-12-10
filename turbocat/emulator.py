@@ -706,6 +706,114 @@ def hdf_config(cfg, hdf, use, read_only, extra=(), share=None):
     return path
 
 
+def _uae_settings(cfg):
+    """A .uae configuration's settings in order, as (key, value), with the folder it is in."""
+    with open(cfg, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    out = []
+    for line in lines:
+        key, eq, value = line.partition("=")
+        if eq and not key.lstrip().startswith(";"):
+            out.append((key.strip(), value.strip()))
+    return out
+
+
+def uae_drives(cfg, settings=None):
+    """The hard drives an Amiberry or WinUAE configuration mounts, in order: dicts with kind ("hdf"
+    or "dir"), path, read_only, priority and (folders) the volume name."""
+    settings = amiberry_settings() if settings is None else settings
+    cfg_dir = os.path.dirname(cfg)
+    drives = []
+    for k, v in _uae_settings(cfg):
+        if k == "hardfile2":
+            span = _hardfile_field(k, v)
+            if not span:
+                continue
+            rest = v[span[1]:].lstrip(",").split(",")      # sectors, surfaces, reserved, block size, priority
+            try:
+                pri = int(rest[4])
+            except (IndexError, ValueError):
+                pri = 0
+            drives.append({"kind": "hdf", "path": _resolve(v[span[0]:span[1]], cfg_dir, settings),
+                           "read_only": v.startswith("ro,"), "priority": pri, "volume": ""})
+        elif k == "filesystem2":
+            access, _, rest = v.partition(",")
+            where, _, pri = rest.rpartition(",")
+            dev, _, vol_path = where.partition(":")
+            vol, _, path = vol_path.partition(":")
+            try:
+                pri = int(pri)
+            except ValueError:
+                pri = 0
+            drives.append({"kind": "dir", "path": _resolve(path, cfg_dir, settings),
+                           "read_only": access == "ro", "priority": pri, "volume": vol or dev})
+    return drives
+
+
+FSUAE_CPUS = {"68000", "68010", "68020", "68030", "68040", "68060"}
+
+
+def fsuae_hdf_command(base, cfg, hdf, use, read_only, share=None, display="window", rom=None):
+    """FS-UAE starting the Amiga an Amiberry or WinUAE configuration describes (AmigaVision's
+    default.uae, say): its chipset, CPU, memory, Kickstart and every drive, with `use` (TurboCAT's
+    copy, or the original read-only) in place of the image `hdf`. FS-UAE has no configuration of its
+    own for such a disk, and AmigaVision needs its other drives (Saves, Shared) to start. share:
+    (volume name, host folder) to mount as one more drive, e.g. ("MiSTer", ags_boot(game))."""
+    settings = amiberry_settings()
+    os.makedirs(FSUAE_DIR, exist_ok=True)
+    conf = dict(_uae_settings(cfg))
+    aga = conf.get("chipset", "aga").lower() == "aga"
+    cmd = list(base) + [f"--base_dir={FSUAE_DIR}", "--amiga_model=" + ("A1200" if aga else "A600")]
+    cpu = conf.get("cpu_model") or conf.get("cpu_type", "")
+    cpu = re.sub(r"\D", "", cpu)
+    if cpu in FSUAE_CPUS:
+        cmd.append(f"--cpu={cpu}")
+        if cpu in ("68040", "68060") or conf.get("fpu_model"):
+            cmd.append("--fpu=" + (cpu if cpu in ("68040", "68060") else conf["fpu_model"]))
+    def mb(key, unit=1):
+        try:
+            return int(float(conf.get(key, "0")) * unit)
+        except ValueError:
+            return 0
+    if mb("chipmem_size"):
+        cmd.append(f"--chip_memory={mb('chipmem_size') * 512}")        # in 512 KB steps
+    if mb("bogomem_size"):
+        cmd.append(f"--slow_memory={mb('bogomem_size') * 512}")
+    if mb("fastmem_size"):
+        cmd.append(f"--fast_memory={mb('fastmem_size') * 1024}")
+    if mb("z3mem_size"):
+        cmd.append(f"--zorro_iii_memory={mb('z3mem_size') * 1024}")
+    kick = conf.get("kickstart_rom_file", "")
+    if kick:
+        kick = _expand(_unquote(kick))
+        if not os.path.isabs(kick):
+            for d in (settings.get("rom_path", ""), os.path.dirname(cfg), "~/Amiberry/ROMs",
+                      "~/Amiberry/Kickstarts"):
+                if d and os.path.isfile(os.path.join(_expand(d), kick)):
+                    kick = os.path.join(_expand(d), kick)
+                    break
+    if kick and os.path.isfile(kick):
+        cmd.append(f"--kickstart_file={kick}")
+    elif rom:
+        cmd.append(f"--kickstart_file={rom}")
+    drives = uae_drives(cfg, settings)
+    for d in drives:
+        if d["kind"] == "hdf" and _same_file(d["path"], hdf):
+            d["path"], d["read_only"] = use, read_only
+    if share:
+        drives.append({"kind": "dir", "path": share[1], "read_only": False, "priority": -128,
+                       "volume": share[0]})
+    for i, d in enumerate(drives):
+        cmd.append(f"--hard_drive_{i}={d['path']}")
+        if d["volume"]:
+            cmd.append(f"--hard_drive_{i}_label={d['volume']}")
+        if d["read_only"]:
+            cmd.append(f"--hard_drive_{i}_read_only=1")
+        if d["priority"]:
+            cmd.append(f"--hard_drive_{i}_priority={d['priority']}")
+    return cmd + display_args("fs-uae", display)
+
+
 def hdf_copy_path(src):
     """Where Play keeps its copy of a hard disk image: named after the original's path, size and
     time, so a changed original gets a new copy."""

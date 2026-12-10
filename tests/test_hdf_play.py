@@ -28,6 +28,10 @@ def make_slave(name):
 CONFIG = """config_description=AmigaVision
 use_gui=yes
 kickstart_rom_file=AmigaVision.rom
+chipset=aga
+cpu_type=68060
+chipmem_size=4
+z3mem_size=256
 hardfile2=rw,DH0:Vision.hdf,0,0,0,512,0,,uae0
 uaehf0=hdf,rw,DH0:Vision.hdf,0,0,0,512,0,,uae0
 hardfile2=rw,DH1:Saves.hdf,0,0,0,512,-128,,uae1
@@ -116,6 +120,26 @@ class HdfPlayTest(unittest.TestCase):
         self.assertEqual(emulator.hdf_geometry({"info": json.dumps({"layout": "RDB"})}), "0,0,0,512")
         self.assertEqual(emulator.hdf_geometry({"info": "{}"}), "32,1,2,512")
 
+    def test_fs_uae_gets_the_amiga_the_configuration_describes(self):
+        cfg = emulator.configs_for("amiberry", self.hdf)[0]
+        with open(os.path.join(self.drives, "Saves.hdf"), "wb"):
+            pass
+        os.makedirs(os.path.join(self.drives, "Shared"))
+        cmd = emulator.fsuae_hdf_command(["fs-uae"], cfg, self.hdf, "/copies/Vision [1].hdf", False,
+                                         share=("MiSTer", "/boot"), rom="/roms/kick31.rom")
+        for arg in ("--amiga_model=A1200", "--cpu=68060", "--fpu=68060", "--chip_memory=2048",
+                    "--zorro_iii_memory=262144",
+                    "--hard_drive_0=/copies/Vision [1].hdf",
+                    f"--hard_drive_1={os.path.join(self.drives, 'Saves.hdf')}", "--hard_drive_1_priority=-128",
+                    f"--hard_drive_2={os.path.join(self.drives, 'Shared')}", "--hard_drive_2_label=Shared",
+                    "--hard_drive_3=/boot", "--hard_drive_3_label=MiSTer"):
+            self.assertIn(arg, cmd)
+        self.assertNotIn("--hard_drive_0_read_only=1", cmd)
+        kick = [a for a in cmd if a.startswith("--kickstart_file=")]
+        self.assertEqual(len(kick), 1)        # its own ROM where it is found, else the A1200's
+        self.assertTrue(kick[0].endswith(("AmigaVision.rom", "/roms/kick31.rom")))
+        self.assertEqual(read(cfg), CONFIG)
+
     def test_one_game_is_started_by_ags_boot(self):
         game = {"title": "Agony", "kind": "Game", "name": "Agony (OCS)[en]", "quiet": True, "info": {}}
         mag = {"title": "Grapevine #4", "kind": "DiskMag", "name": "Grapevine 04 (LSD)(OCS)", "quiet": False}
@@ -144,7 +168,7 @@ class HdfPlayTest(unittest.TestCase):
         cat.commit()
         game = {"title": "Agony", "kind": "Game", "name": "Agony (OCS)[en]", "quiet": True, "info": {}}
         dlg = gui.PlayDialog(None, cat, [mid], {"amiberry": ["amiberry"], "fs-uae": ["fs-uae"]}, game=game)
-        self.assertEqual([dlg.emu_box.itemData(i) for i in range(dlg.emu_box.count())], ["amiberry"])
+        self.assertEqual([dlg.emu_box.itemData(i) for i in range(dlg.emu_box.count())], ["amiberry", "fs-uae"])
         self.assertIn("started straight away by its AGS2 menu", dlg.what.text())
         self.assertTrue(dlg.go.isEnabled())
         with mock.patch.object(emulator, "launch") as launch:
@@ -155,6 +179,21 @@ class HdfPlayTest(unittest.TestCase):
         self.assertIn("DH1:Saves.hdf", conf)
         boot = os.path.join(emulator.PLAY_DIR, emulator.AGS_BOOT_DIR, "ags_boot")
         self.assertEqual(read(boot), "Agony (OCS)[en]\n")
+        dlg.deleteLater()
+
+        # FS-UAE takes Amiberry's configuration for the disk
+        with open(os.path.join(self.drives, "Saves.hdf"), "wb"):
+            pass
+        dlg = gui.PlayDialog(None, cat, [mid], {"amiberry": ["amiberry"], "fs-uae": ["fs-uae"]}, game=game)
+        dlg.emu_box.setCurrentIndex(dlg.emu_box.findData("fs-uae"))
+        self.assertIn("as near as FS-UAE has it", dlg.rom_note.text())
+        with mock.patch.object(emulator, "launch") as launch:
+            dlg.start()
+        cmd = launch.call_args[0][0]
+        self.assertEqual(cmd[0], "fs-uae")
+        self.assertIn(f"--hard_drive_0={emulator.hdf_copy_path(self.hdf)}", cmd)       # PFS3: a copy
+        self.assertIn(f"--hard_drive_1={os.path.join(self.drives, 'Saves.hdf')}", cmd)
+        self.assertIn("--hard_drive_3_label=MiSTer", cmd)
         dlg.deleteLater()
 
         # no configuration of its own for this disk: only the whole disk can be started
