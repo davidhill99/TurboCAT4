@@ -7,6 +7,13 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **Fixed: choosing a damaged pack of common tools froze the window.** Choosing Domain Utility
+  Pack 04 (123,607 files, 386 damaged) stopped TurboCAT so completely that Force Quit didn't
+  work. To say whether the damaged files are on your other disks, TurboCAT followed every copy of
+  every damaged file up through its archives, one lookup at a time: millions of lookups when the
+  files are common tools found on thousands of disks. Now it looks at up to 50 other disks per
+  file and remembers each disk it has already traced. In a test catalogue built like this one,
+  choosing it went from 8.7 seconds to 0.1
 - **New: rewind and fast forward on the player.** The player bar has « 10s and 10s » buttons, and
   clicking or dragging along its progress bar jumps to that part of the tune. They work while a
   tune plays or is paused

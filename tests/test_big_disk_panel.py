@@ -128,6 +128,26 @@ class FoundElsewhereTest(unittest.TestCase):
                              {"c/Dir": [7]})
             cat.db.close()
 
+    def test_common_files_on_many_disks_are_quick(self):
+        """A damaged pack whose files are on thousands of other disks (common tools): choosing it
+        took minutes when every copy was followed up its containers one query at a time."""
+        with tempfile.TemporaryDirectory() as tmp:
+            cat = Catalogue(os.path.join(tmp, "cat.db"))
+            names = [f"Tool{i}" for i in range(200)]
+            bad = add_disk(cat, "/x/pack.zip", [(n, 1000 + i, 0) for i, n in enumerate(names)], kind="zip")
+            for d in range(1500):
+                top = add_disk(cat, f"/x/d{d}.zip", [], kind="zip")
+                cat.db.execute("UPDATE media SET number=? WHERE id=?", (d + 1, top))
+                add_disk(cat, f"/x/d{d}.zip", [(f"c/{n}", 1000 + i, 0) for i, n in enumerate(names)],
+                         kind="adf", parent=top, inner="a.adf")
+            cat.db.commit()
+            t = time.time()
+            found = explain.found_elsewhere(cat, names, [bad])
+            self.assertLess(time.time() - t, 2.0)
+            self.assertEqual(set(found), set(names))
+            self.assertTrue(all(0 < len(v) <= explain.FOUND_LIMIT for v in found.values()))
+            cat.db.close()
+
 
 class FakeSink:
     def __init__(self):

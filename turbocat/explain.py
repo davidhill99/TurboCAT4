@@ -85,6 +85,9 @@ def why_not_fixable(item, all_items):
     return out
 
 
+FOUND_LIMIT = 50             # other disks looked at for each damaged file (three are shown)
+
+
 def found_elsewhere(cat, paths, own_ids):
     """Damaged files found intact (same name and size, read without error) on other disks:
     {path: [disk numbers]}."""
@@ -101,24 +104,45 @@ def found_elsewhere(cat, paths, own_ids):
                 f"SELECT path, size FROM files WHERE media_id IN ({marks}) "
                 f"AND path IN ({','.join('?' * len(part))})", (*own_ids, *part)):
             sizes.setdefault(r["path"], r["size"])
+    own = set(own_ids)
+    tops = {}                    # media id -> number of the disk it is on, looked up once each
+
+    def top_number(mid):
+        chain = []
+        while mid not in tops:
+            up = cat.db.execute("SELECT parent_id, number FROM media WHERE id=?", (mid,)).fetchone()
+            if up is None:
+                tops[mid] = None
+                break
+            chain.append(mid)
+            if not up["parent_id"]:
+                tops[mid] = up["number"] or None
+                break
+            mid = up["parent_id"]
+        for c in chain:
+            tops[c] = tops[mid]
+        return tops[mid]
+
     for p in paths:
         size = sizes.get(p)
         if not size:
             continue
         name = os.path.basename(p)
         nums = set()
+        # A common tool can be on thousands of disks, and only a few are shown, so a bounded number
+        # is looked at. Following every copy up its chain of containers, one query at a time, made
+        # choosing a damaged pack stop the window for minutes on a large catalogue.
         for r in cat.db.execute(
-                f"SELECT m.id FROM files f JOIN media m ON m.id=f.media_id "
-                f"WHERE f.name=? COLLATE NOCASE AND f.size=? AND f.sha1 IS NOT NULL AND NOT f.is_dir "
-                f"AND m.id NOT IN ({marks})", (name, size, *own_ids)):
-            top = r["id"]
-            while True:
-                up = cat.db.execute("SELECT parent_id, number FROM media WHERE id=?", (top,)).fetchone()
-                if up is None or not up["parent_id"]:
+                "SELECT DISTINCT media_id FROM files "
+                "WHERE name=? COLLATE NOCASE AND size=? AND sha1 IS NOT NULL AND NOT is_dir LIMIT ?",
+                (name, size, len(own) + FOUND_LIMIT)):
+            if r["media_id"] in own:
+                continue
+            n = top_number(r["media_id"])
+            if n:
+                nums.add(n)
+                if len(nums) >= FOUND_LIMIT:
                     break
-                top = up["parent_id"]
-            if up is not None and up["number"]:
-                nums.add(up["number"])
         if nums:
             found[p] = sorted(nums)
     return found
