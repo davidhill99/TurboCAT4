@@ -1,4 +1,4 @@
-"""Make the app icons from TurboCAT's 16x16 pixel-art cat (turbocat/icons/mark.svg), kept crisp:
+"""Make the app icons from TurboCAT's app icon (turbocat/icons/app-icon.svg):
 turbocat.png (Linux), turbocat.ico (Windows) and turbocat.icns (macOS), in packaging/build-icons.
 Needs PySide6 and Pillow."""
 import os
@@ -10,7 +10,7 @@ from PySide6.QtGui import QGuiApplication, QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SVG = os.path.join(os.path.dirname(HERE), "turbocat", "icons", "mark.svg")
+SVG = os.path.join(os.path.dirname(HERE), "turbocat", "icons", "app-icon.svg")
 OUT = os.path.join(HERE, "build-icons")
 
 

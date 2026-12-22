@@ -7,6 +7,10 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **New app icon.** The launcher, taskbar and package icons are the redrawn TurboCAT cat: the
+  1995 floppy-disk cat in smooth shapes, on a light blue rounded square
+  (`turbocat/icons/app-icon.svg`). The pixel-art cat stays at the top of the window, on the About
+  screen and on the Amiga icons TurboCAT writes for TurboView
 - **Fixed: choosing a damaged pack of common tools froze the window.** Choosing Domain Utility
   Pack 04 (123,607 files, 386 damaged) stopped TurboCAT so completely that Force Quit didn't
   work. To say whether the damaged files are on your other disks, TurboCAT followed every copy of

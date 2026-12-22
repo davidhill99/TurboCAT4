@@ -39,7 +39,7 @@ modules:
       - printf '#!/bin/sh\nexec python3 -m turbocat "$@"\n' > /app/bin/turbocat && chmod +x /app/bin/turbocat
       - install -Dm644 packaging/stores/flathub/io.github.davidhill99.TurboCAT.desktop -t /app/share/applications
       - install -Dm644 packaging/stores/flathub/io.github.davidhill99.TurboCAT.metainfo.xml -t /app/share/metainfo
-      - install -Dm644 turbocat/icons/mark.svg /app/share/icons/hicolor/scalable/apps/io.github.davidhill99.TurboCAT.svg
+      - install -Dm644 turbocat/icons/app-icon.svg /app/share/icons/hicolor/scalable/apps/io.github.davidhill99.TurboCAT.svg
     build-options:
       env:
         PYTHONPATH: /app/lib/turbocat

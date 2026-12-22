@@ -5758,7 +5758,7 @@ class MainWindow(QMainWindow):
         self.group_sets = bool(self.cat.get_meta("group_sets", True))
         self._make_sets()
         self.setWindowTitle(f"{APP_NAME} — {os.path.basename(db_path)}")
-        self.setWindowIcon(QIcon(icon("mark", 64)))
+        self.setWindowIcon(QIcon(os.path.join(ICON_DIR, "app-icon.svg")))   # the launcher icon
         self.resize(1280, 860)
 
         root = QWidget()
@@ -8862,7 +8862,7 @@ def run(db_path):
     # opens a hidden window of its own (as its sound system does when a tune starts).
     app = QApplication.instance() or QApplication(["turbocat4"])
     app.setApplicationName("turbocat4")
-    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons", "mark.svg")))
+    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons", "app-icon.svg")))
     app.setApplicationVersion(VERSION)
     _pick_theme()
     app.setFont(ui_font(14))
