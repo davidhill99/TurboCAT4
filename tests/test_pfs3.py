@@ -111,10 +111,14 @@ class Pfs3Test(unittest.TestCase):
                 f.seek(off * SECTOR)
                 f.write(build(TREE, volume="Games", sectors=n))
             res = readers.read_hdf(hdf)
-        self.assertEqual(res.info["layout"], "RDB")
-        self.assertEqual(res.info["partitions"], ["DH0 (Games, PFS3)"])
-        self.assertEqual(res.volume, "Games")
-        self.check_tree(res, "DH0:")
+            try:
+                self.assertEqual(res.info["layout"], "RDB")
+                self.assertEqual(res.info["partitions"], ["DH0 (Games, PFS3)"])
+                self.assertEqual(res.volume, "Games")
+                self.check_tree(res, "DH0:")
+            finally:
+                for close in res.closers:     # the scan does this; Windows won't delete an open file
+                    close()
 
     def test_damage_is_reported_not_crashed_on(self):
         img = bytearray(build(TREE))
