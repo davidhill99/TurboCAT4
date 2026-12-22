@@ -109,6 +109,16 @@ def _volumes(hdf):
     from . import pfs3
     raw = RawBlockDevice(hdf, read_only=True)
     raw.open()
+    try:
+        return _volumes_of(raw)
+    except Exception:
+        raw.close()                   # left open, Windows would keep the image locked
+        raise
+
+
+def _volumes_of(raw):
+    from amitools.fs.rdb.RDisk import RDisk
+    from . import pfs3
     blks = []
     rd = RDisk(raw)
     if rd.open():

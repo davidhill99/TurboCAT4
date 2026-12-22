@@ -35,7 +35,10 @@ class GoneTest(unittest.TestCase):
             cat = Catalogue(os.path.join(t, "c.db"))
             cat.add_scan_roots([t])
             scanner.scan([t], cat, progress=None)
-            os.rename(old, os.path.join(t, "HardDrives"))
+            # only the letter case changed, where the folder names mind it (Linux); Windows and
+            # macOS see that as the same folder, so there it gets another name
+            new = "HardDrives" if not os.path.exists(os.path.join(t, "HARDDRIVES")) else "Drives"
+            os.rename(old, os.path.join(t, new))
             src = os.path.join(old, "Work.hdf")
             mid = cat.db.execute("SELECT id FROM media WHERE source=?", (src,)).fetchone()[0]
 

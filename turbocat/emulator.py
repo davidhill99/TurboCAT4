@@ -562,7 +562,7 @@ def _resolve(p, cfg_dir, settings):
         return p
     for base in (settings.get("harddrive_path", ""), cfg_dir, "~/Amiberry/HardDrives"):
         if base and os.path.exists(os.path.join(_expand(base), p)):
-            return os.path.join(_expand(base), p)
+            return os.path.normpath(os.path.join(_expand(base), p))   # Amiberry writes the folder with /
     return p
 
 

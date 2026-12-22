@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import threading
 import time
 
 from . import ags, emulator, folders, music, readers, whdload
@@ -41,8 +42,30 @@ def _status(res: ContainerResult) -> str:
     return "ok"
 
 
-def analyse_container(kind, data, name, source, depth, catalogue, parent_id, number=None,
-                      path_on_disk=None, tick=None):
+_OPEN = threading.local()
+
+
+def analyse_container(*args, **kw):
+    """_analyse_container, then close any image files the readers left open for it (and for
+    nothing deeper: each level closes its own), so Windows doesn't keep them locked."""
+    stack = getattr(_OPEN, "stack", None)
+    if stack is None:
+        stack = _OPEN.stack = []
+    held = []
+    stack.append(held)
+    try:
+        return _analyse_container(*args, **kw)
+    finally:
+        stack.pop()
+        for close in held:
+            try:
+                close()
+            except Exception:
+                pass
+
+
+def _analyse_container(kind, data, name, source, depth, catalogue, parent_id, number=None,
+                       path_on_disk=None, tick=None):
     """Read one container, store it, then recurse into containers found inside.
     tick(inner path, fraction or None), if given, is called as files inside are read, so a big
     archive (an archive of a thousand archives) shows progress and can be stopped part way."""
@@ -63,6 +86,7 @@ def analyse_container(kind, data, name, source, depth, catalogue, parent_id, num
     except Exception as ex:
         res = ContainerResult(kind)
         res.problems.append(f"could not read: {ex}")
+    _OPEN.stack[-1].extend(res.closers)
 
     files, inner = [], []
     slaves = []                       # WHDLoad slaves found: one game, or a collection of them

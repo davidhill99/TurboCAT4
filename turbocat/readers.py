@@ -45,6 +45,7 @@ class ContainerResult:
     notes: List[str] = field(default_factory=list)        # harmless quirks worth knowing
     fs_issues: List[str] = field(default_factory=list)    # validator findings, judged later
     inner_image: Optional[bytes] = None                   # e.g. ADF unpacked from DMS
+    closers: list = field(default_factory=list)          # files to close once the scan is done
 
 
 # ---------------------------------------------------------------- detection
@@ -336,6 +337,7 @@ def read_hdf(path_or_data) -> ContainerResult:
     fname = None if fobj else path_or_data
     raw = RawBlockDevice(fname, read_only=True, fobj=fobj)
     raw.open()
+    res.closers.append(raw.close)   # the scan reads files from it later; Windows locks it while open
     try:
         rdisk = RDisk(raw)
         if rdisk.open():
@@ -407,6 +409,7 @@ def read_hdf(path_or_data) -> ContainerResult:
             tmp.write(path_or_data)
             tmp.close()
             blk = BlkDevFactory().open(tmp.name, read_only=True)
+        res.closers.append(blk.close)
         read_dos_blkdev(blk, res)
     except Exception as ex:
         res.problems.append(f"filesystem unreadable: {ex}")
