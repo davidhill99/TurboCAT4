@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QTreeView, QApplication, QChec
                                QTableView, QToolTip, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetItem)
 
 from . import APP_NAME, CONTACT, DONATE, LICENCE, VERSION
-from . import ags, amigaimg, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, stats
+from . import ags, amigaimg, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, replace, stats
 from .bootblock import best_title
 from .catalogue import Catalogue, matches, search_words
 from . import coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
@@ -1781,6 +1781,211 @@ class RepairDialog(QDialog):
         return self.mark_box.isChecked()
 
 
+class AddDisksDialog(QDialog):
+    """Add missing ADF(s): the disks a set needs, good copies already in the collection, and a
+    verdict on every file the user offers. Nothing is copied until Add."""
+    MARK = {"good": "✅", "warn": "⚠️", "bad": "❌"}
+
+    def __init__(self, parent, cat, item, items):
+        super().__init__(parent)
+        self.cat, self.dset = cat, item.dset
+        self.checker = None
+        self.cands = []                  # [(Candidate, QCheckBox or None)]
+        self.setWindowTitle("Add missing ADF(s)")
+        self.setAcceptDrops(True)
+        self.setMinimumWidth(680)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(24, 20, 24, 16)
+        v.setSpacing(10)
+        ds = self.dset
+        head = QLabel(f"Complete {ds.key}")
+        head.setFont(ui_font(16, QFont.Weight.DemiBold))
+        head.setWordWrap(True)
+        v.addWidget(head)
+        lines = []
+        for n, old in replace.needed(ds).items():
+            if old is None:
+                lines.append(f"Disk {n} of {ds.expected}: <b>missing</b>")
+            else:
+                lines.append(f"Disk {n} of {ds.expected}: <b>#{old.number:04d} has problems</b> "
+                             f"<span style='color:{C['ink-muted'].name()}'>{_esc(old.file)}</span>")
+        need = _wrap_label("<br>".join(lines), ui_font(13))
+        need.setTextFormat(Qt.TextFormat.RichText)
+        v.addWidget(need)
+
+        self.list_box = QVBoxLayout()
+        self.list_box.setSpacing(8)
+        self.list_box.setAlignment(Qt.AlignmentFlag.AlignTop)
+        holder = QWidget()
+        holder.setLayout(self.list_box)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(holder)
+        scroll.setMinimumHeight(220)
+        v.addWidget(scroll, 1)
+
+        found = replace.from_collection(cat, ds, items)
+        self._section("Already in your collection")
+        if found:
+            for c in found:
+                self._add_row(c)
+        else:
+            self._note("No good copy of " + self._disks_text() + " anywhere you've scanned.")
+        self.files_head = None
+
+        pick = QHBoxLayout()
+        choose = QPushButton("Choose files…")
+        choose.clicked.connect(self._choose)
+        pick.addWidget(choose)
+        hint = QLabel("or drag disk files onto this window · ADF, ADZ, DMS or a zip holding them")
+        hint.setObjectName("muted")
+        pick.addWidget(hint, 1)
+        v.addLayout(pick)
+
+        sites = replace.legal_sites(ds.key)
+        acc = C["accent"].name()
+        links = [f"<a href='{u}' style='color:{acc}'>{_esc(s)}</a> ({_esc(why)})" for s, u, why in sites]
+        links.append(f"<a href='{replace.LEGAL_LIST[1]}' style='color:{acc}'>{_esc(replace.LEGAL_LIST[0])}</a>")
+        legal = _wrap_label("Where to get a disk legally: " + " · ".join(links) +
+                            ". TurboCAT only opens the page; it never downloads disks itself.", ui_font(12))
+        legal.setTextFormat(Qt.TextFormat.RichText)
+        legal.setOpenExternalLinks(True)
+        v.addWidget(legal)
+
+        self.move_box = QCheckBox(f"Move the damaged disk{'s' if len(ds.problem_disks) > 1 else ''} it "
+                                  f"replaces to {replace.REPLACED_DIR.replace(os.path.expanduser('~'), '~')} "
+                                  "(never deleted)")
+        self.move_box.setChecked(True)
+        self.move_box.setVisible(bool(ds.problem_disks))
+        v.addWidget(self.move_box)
+        self.beside_box = QCheckBox("Also put a copy beside the other disks")
+        self.beside_box.setToolTip("A good copy that is already a file of this set is simply used where it "
+                                   "is. Tick this to copy it into the set's folder as well.")
+        self.beside_box.setVisible(any(c.same_name and c.top_level for c in found))
+        v.addWidget(self.beside_box)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton("Cancel")
+        self.go = QPushButton("Add")
+        self.go.setObjectName("primary")
+        self.go.setDefault(True)
+        cancel.clicked.connect(self.reject)
+        self.go.clicked.connect(self.accept)
+        row.addWidget(cancel)
+        row.addWidget(self.go)
+        v.addLayout(row)
+        self._tick_best()
+
+    # rows
+    def _disks_text(self):
+        ns = list(replace.needed(self.dset))
+        return ("disk " + ", ".join(map(str, ns))) if ns else "the missing disks"
+
+    def _section(self, text):
+        lab = QLabel(text.upper())
+        lab.setObjectName("label")
+        lab.setFont(ui_font(11, QFont.Weight.DemiBold))
+        self.list_box.addWidget(lab)
+        return lab
+
+    def _note(self, text):
+        lab = _wrap_label(_esc(text), ui_font(13))
+        lab.setObjectName("muted")
+        self.list_box.addWidget(lab)
+
+    def _add_row(self, c):
+        home = os.path.expanduser("~")
+        box = QWidget()
+        h = QHBoxLayout(box)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+        tick = None
+        if c.usable:
+            tick = QCheckBox()
+            tick.toggled.connect(lambda on, c=c: self._ticked(c, on))
+            h.addWidget(tick, 0, Qt.AlignmentFlag.AlignTop)
+        else:
+            h.addSpacing(22)
+        mark = QLabel(self.MARK[c.mark])
+        h.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
+        what = (f"#{c.number:04d} " if c.origin == "collection" and c.number else "")
+        if c.origin == "collection" and not c.reasons:
+            c.reasons = ["The right disk, complete and readable."]
+        disk = f"Disk {c.disk} · " if c.disk else ""
+        text = (f"<b>{_esc(disk)}{_esc(what)}{_esc(c.name)}</b><br>"
+                f"<span style='color:{C['ink-muted'].name()}'>{_esc(c.where.replace(home, '~'))}</span><br>"
+                + "<br>".join(_esc(r) for r in c.reasons))
+        lab = _wrap_label(text, ui_font(13))
+        lab.setTextFormat(Qt.TextFormat.RichText)
+        h.addWidget(lab, 1)
+        self.list_box.addWidget(box)
+        self.cands.append((c, tick))
+
+    def _ticked(self, c, on):
+        if on:                           # one copy per disk
+            for other, t in self.cands:
+                if t is not None and other is not c and other.disk == c.disk and t.isChecked():
+                    t.blockSignals(True)
+                    t.setChecked(False)
+                    t.blockSignals(False)
+        self.go.setEnabled(bool(self.picks()))
+
+    def _tick_best(self):
+        done = set()
+        for c, t in sorted(self.cands, key=lambda ct: (ct[0].disk,) + ct[0].rank()):
+            if t is not None and c.disk not in done and not any(
+                    o.disk == c.disk and ot is not None and ot.isChecked() for o, ot in self.cands):
+                t.setChecked(True)
+                done.add(c.disk)
+        self.go.setEnabled(bool(self.picks()))
+
+    def picks(self):
+        return [c for c, t in self.cands if t is not None and t.isChecked()]
+
+    # offered files
+    def _choose(self):
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Choose disk files", os.path.expanduser("~"),
+            "Amiga disks (*.adf *.adz *.dms *.zip *.ADF *.ADZ *.DMS *.ZIP);;All files (*)")
+        if files:
+            self.offer(files)
+
+    def dragEnterEvent(self, ev):
+        if ev.mimeData().hasUrls():
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev):
+        files = [u.toLocalFile() for u in ev.mimeData().urls() if u.isLocalFile()]
+        files = [f for f in files if os.path.isfile(f)]
+        if files:
+            self.offer(files)
+
+    def offer(self, files):
+        """Check the offered files and list a verdict on each disk in them."""
+        if self.checker is None:
+            self.checker = replace.Checker()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            got = self.checker.check(self.dset, files)
+        except Exception as ex:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Add missing ADF(s)", f"Those files couldn't be checked: {ex}")
+            return
+        QApplication.restoreOverrideCursor()
+        if self.files_head is None:
+            self.files_head = self._section("Files you offered")
+        for c in sorted(got, key=lambda c: c.rank() + (c.disk,)):
+            self._add_row(c)
+        self._tick_best()
+
+    def close_checker(self):
+        if self.checker is not None:
+            self.checker.close()
+            self.checker = None
+
+
 class ElidedLabel(QLabel):
     """A one-line label that shortens its text with … in the middle when there isn't room, so a
     long path never makes the window wider (the whole text is in its tooltip)."""
@@ -2662,7 +2867,13 @@ class DetailsPanel(QFrame):
                     + (f", needs disk{'s' if len(need) > 1 else ''} {', '.join(map(str, sorted(need)))}"
                        if need else "") + ".")
         flags = "".join(f"<br><i>{_esc(_cap(f))}</i>" for f in ds.flags)
-        return Note(tone, "disk", f"{head}{flags}<br>" + "<br>".join(lines), on_link=self._note_link)
+        button = None
+        if not ds.complete:
+            win = self.window()
+            button = ("Add missing ADF(s)…",
+                      lambda: win.add_missing_disks(item) if hasattr(win, "add_missing_disks") else None)
+        return Note(tone, "disk", f"{head}{flags}<br>" + "<br>".join(lines), on_link=self._note_link,
+                    button=button)
 
     def _note_link(self, href):
         """Links in notes: an item number to jump to, or keep:<id> to keep that copy."""
@@ -7502,6 +7713,49 @@ class MainWindow(QMainWindow):
             self.run_search()
             self.raise_()
         StatsDialog(self, items, find).exec()
+
+    def add_missing_disks(self, item):
+        """Add missing ADF(s)…: fill a set's gaps and replace its damaged disks, from the collection
+        or from files the user offers, each checked first."""
+        if self.worker is not None:
+            self.result_label.setText("Wait for the scan to finish, then try again.")
+            return
+        if item is None or item.dset is None or item.dset.complete:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ask = AddDisksDialog(self, self.cat, item, self.all_items)
+        finally:
+            QApplication.restoreOverrideCursor()
+        try:
+            if ask.exec() != QDialog.DialogCode.Accepted or not ask.picks():
+                return
+            try:
+                res = replace.add(self.cat, item.dset, ask.picks(), checker=ask.checker,
+                                  move_damaged=ask.move_box.isChecked(),
+                                  copy_beside=ask.beside_box.isChecked())
+            except Exception as ex:
+                QMessageBox.warning(self, "Add missing ADF(s)",
+                                    f"The disks weren't added: {ex}\n\nYour files are as they were.")
+                return
+        finally:
+            ask.close_checker()
+        home = os.path.expanduser("~")
+        said = []
+        for n, path in res.chosen:
+            said.append(f"disk {n}: using {os.path.basename(path)}")
+        for path in res.written:
+            said.append(f"added {os.path.basename(path)}")
+        for frm, to in res.moved:
+            said.append(f"moved {os.path.basename(frm)} to {os.path.dirname(to).replace(home, '~')}")
+        for n, why in res.skipped:
+            said.append(f"disk {n} not added: {why}")
+        self.result_label.setText("; ".join(said) if said else "Nothing was added.")
+        files = res.written + [frm for frm, _ in res.moved]
+        if files:
+            self._start_scan([], "Adding the disks to the catalogue…", files=files)
+        else:
+            self.reload()
 
     def make_tidied_copy(self, media_id):
         """For a disk whose files all read but whose index (directory) has errors: say what will be

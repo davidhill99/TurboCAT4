@@ -7,6 +7,19 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **New: Add missing ADF(s)….** A set with a missing or damaged disk has an **Add missing
+  ADF(s)…** button in its details. TurboCAT first looks for a good copy of the disk already in
+  your collection (inside an archive, on another disk or under another name), then checks any
+  files you choose or drag in. Each gets a plain verdict before anything is copied: ✅ the right
+  disk, complete and readable; ⚠️ will probably work, with the reason (another release of the
+  game, from a set with a different number of disks, not in the disk lists); ❌ not suitable,
+  with the reason (another game, a disk the set already has, cut short with data missing, a
+  known bad dump or virus). A dump cut short whose last surviving tracks are blank, like
+  Superfrog's disk 3 underdump, is offered with blank tracks added to make it whole, marked [f].
+  The chosen disk is written as a plain ADF beside the set's other disks, named after the set;
+  the damaged disk it replaces is moved to TurboCAT/Replaced, never deleted. For publishers who
+  allowed their old games to be shared (Team 17, via Dream17) the window links to that site, and
+  to Amiga Forever's list of sites with permission. TurboCAT never downloads disks itself
 - **New app icon.** The launcher, taskbar and package icons are the redrawn TurboCAT cat: the
   1995 floppy-disk cat in smooth shapes, on a light blue rounded square
   (`turbocat/icons/app-icon.svg`). The pixel-art cat stays at the top of the window, on the About
