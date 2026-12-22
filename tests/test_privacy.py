@@ -26,7 +26,7 @@ class PrivacyTest(unittest.TestCase):
                  "githubusercontent.com": "github", "api.github.com": "github", "ko-fi.com": "ko-fi.com",
                  "wikidata.org": "wikidata", "wikipedia.org": "wikipedia"}
         only_opened = {"github.com", "zakalwe.fi", "lib.openmpt.org", "xmp.sourceforge.net", "fs-uae.net",
-                       "amiberry.com", "www.amigaforever.com", "amiga.abime.net",
+                       "amiberry.com", "www.amigaforever.com", "amiga.abime.net", "dream17.abime.net",
                        "www.lemonamiga.com", "www.mobygames.com"}
         pkg = os.path.join(ROOT, "turbocat")
         for name in os.listdir(pkg):
