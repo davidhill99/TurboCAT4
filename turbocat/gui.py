@@ -146,11 +146,18 @@ def icon(name, size):
         pm.fill(Qt.GlobalColor.transparent)
         r = QSvgRenderer(os.path.join(ICON_DIR, name + ".svg"))
         p = QPainter(pm)
+        if name.startswith(("logo", "app-icon")):            # smooth shapes, not pixel art
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r.render(p)
         p.end()
         pm.setDevicePixelRatio(dpr)
         _pix_cache[key] = pm
     return _pix_cache[key]
+
+
+def logo(size):
+    """The TurboCAT cat: lighter on a dark theme so it stands off the background."""
+    return icon("logo-dark" if C["surface"].lightness() < 128 else "logo", size)
 
 
 _thumb_cache = {}
@@ -6065,7 +6072,7 @@ class AboutDialog(QDialog):
         top = QHBoxLayout()
         top.setSpacing(16)
         mark = QLabel()
-        mark.setPixmap(icon("mark", 64))
+        mark.setPixmap(logo(64))
         mark.setFixedSize(64, 64)
         top.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
         words = QVBoxLayout()
@@ -6235,7 +6242,7 @@ class MainWindow(QMainWindow):
         hl.setContentsMargins(24, 18, 24, 18)
         hl.setSpacing(12)
         mark = QLabel()
-        mark.setPixmap(icon("mark", 48))
+        mark.setPixmap(logo(48))
         mark.setFixedSize(48, 48)
         words = QVBoxLayout()
         words.setSpacing(2)
