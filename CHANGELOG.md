@@ -7,6 +7,11 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **Fixed: "database is locked" while scanning a big hard disk image.** A scan of a large HDF
+  (such as AGS or AmigaVision) holds the catalogue while it saves; resizing a column meanwhile
+  made the window wait 30 seconds and then show an error. Settings changed during a scan now wait
+  in memory and are saved when the scan finishes, and any other change that has to wait says so
+  quietly at the bottom of the window instead of showing an error box
 - **New: Add missing ADF(s)….** A set with a missing or damaged disk has an **Add missing
   ADF(s)…** button in its details. TurboCAT first looks for a good copy of the disk already in
   your collection (inside an archive, on another disk or under another name), then checks any

@@ -191,6 +191,7 @@ def restore(path, copy):
 class Catalogue:
     def __init__(self, path):
         self.db = sqlite3.connect(path, timeout=30)
+        self._pending_meta = {}
         self.db.row_factory = sqlite3.Row
         # WAL lets the window keep reading while a scan writes in the background.
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -410,6 +411,9 @@ class Catalogue:
 
     # ------------------------------------------------------------ scanned folders
     def get_meta(self, key, default=None):
+        pending = getattr(self, "_pending_meta", {})
+        if key in pending:
+            return pending[key]
         row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         try:
             return json.loads(row[0]) if row else default
@@ -417,9 +421,35 @@ class Catalogue:
             return default
 
     def set_meta(self, key, value):
-        self.db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                        (key, json.dumps(value)))
-        self.db.commit()
+        """Save a setting. While a scan is writing (it holds the catalogue for a while on a big
+        hard disk image) the window mustn't wait for it, let alone fail: the setting is kept in
+        memory, read back from there, and saved at the next chance (flush_meta)."""
+        if not hasattr(self, "_pending_meta"):
+            self._pending_meta = {}
+        self._pending_meta[key] = value
+        self.flush_meta()
+
+    def flush_meta(self):
+        """Save settings kept back while a scan was writing. True once nothing is waiting."""
+        pending = getattr(self, "_pending_meta", None)
+        if not pending:
+            return True
+        started = not self.db.in_transaction
+        try:
+            self.db.execute("PRAGMA busy_timeout = 250")
+            self.db.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                                [(k, json.dumps(v)) for k, v in pending.items()])
+            self.db.commit()
+            pending.clear()
+            return True
+        except sqlite3.OperationalError as ex:
+            if "locked" not in str(ex) and "busy" not in str(ex):
+                raise
+            if started and self.db.in_transaction:
+                self.db.rollback()
+            return False
+        finally:
+            self.db.execute("PRAGMA busy_timeout = 30000")
 
     @staticmethod
     def _within(path, root):

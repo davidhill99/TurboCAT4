@@ -7294,6 +7294,12 @@ class MainWindow(QMainWindow):
         The kill switch: the box's "Don't show these again" (or Help › Show error reports) turns
         the boxes off for good, and TurboCAT pauses them by itself for the rest of the session when
         they come too often. Either way, if there were real errors, it offers one report saying why."""
+        if issubclass(exc_type, sqlite3.OperationalError) and "locked" in str(exc):
+            # Not a fault: a scan held the catalogue (a big hard disk image takes a while) and a
+            # change made meanwhile had to wait too long. Say so; nothing else is affected.
+            self.foot_left.setText("TurboCAT was busy saving the scan, so your last change wasn't "
+                                   "saved. Try it again when the scan has finished.")
+            return
         log = self.__dict__.setdefault("crash_log", feedback.CrashLog())
         log.add(exc_type, exc, tb)
         if getattr(self, "closing", False) or getattr(self, "crash_open", False):
@@ -8241,6 +8247,7 @@ class MainWindow(QMainWindow):
         self.scan_text.setText(text)
 
     def _scan_done(self, s):
+        self.cat.flush_meta()            # settings changed while the scan held the catalogue
         if s.get("stopped"):
             msg = f"Scan stopped. {self.found_count:,} new or changed item(s) were added first."
         else:
@@ -8868,6 +8875,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         """Close without freezing: ask background work to stop, show that TurboCAT is closing,
         and close for real once it has (each item is saved as it is done, so nothing is lost)."""
+        self.cat.flush_meta()
         if getattr(self, "loader", None) is not None and self.loader.isRunning():
             self.loader.wait(15000)          # still reading the catalogue at start-up
         self.closing = True
