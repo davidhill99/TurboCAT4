@@ -7,6 +7,7 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **FS-UAE left out where it can't work.** A hard disk set up for WinUAE with an RTG graphics card (AGS) no longer offers FS-UAE in Play, and says why: it stopped at a 1> prompt ("uae-configuration failed"). It starts in WinUAE or Amiberry.
 - **Full screen means full screen.** A hard disk started from its own set-up (AGS, AmigaVision) now follows the Screen choice in Play instead of the set-up's own window setting, in Amiberry and WinUAE, and full screen also covers RTG screens such as AGS's menu.
 - **Games list, clearer and with pictures.** The Games chip now counts every game, including those inside hard disks, and opens the one-row-per-game list; the switch reads By game / By disk. Each row has the game's picture (the AGS menu's own screenshot, read in the background and kept, or the disk's picture), year, maker, players and what it needs, and where its copies are. Choosing a game shows it in the right-hand panel: big picture, details, and each copy with its own Play and Show.
 - **Play a hard disk without copying it.** The Play window's Hard disk choice now also offers "The original, and the Amiga can change it": no copy, saves stick, the image changes as you play (as when you start it in the emulator yourself). Useful for AGS, whose PFS3 disks can't start read-only and whose 16 GB images would otherwise be copied to your system disk. TurboCAT remembers the choice for each image.

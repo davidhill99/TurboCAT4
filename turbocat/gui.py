@@ -4736,6 +4736,16 @@ class PlayDialog(QDialog):
                     "Starting one game needs a configuration made for this disk (for AmigaVision, "
                     "its default.uae in Amiberry), and neither Amiberry nor WinUAE has one for it. "
                     "Play on the disk itself starts it with its menu.", ui_font(12), "muted"))
+        fs = self.emu_box.findData("fs-uae")
+        if self.hdf is not None and fs >= 0 and self.hdf_configs.get("fs-uae"):
+            why = emulator.fsuae_cant(self.hdf_configs["fs-uae"][0])
+            if why:                                # (AGS: WinUAE and Amiberry start it)
+                self.emu_box.removeItem(fs)
+                note = _wrap_label(f"FS-UAE isn't offered: {why}.", ui_font(12), "muted")
+                note.setTextFormat(Qt.TextFormat.PlainText)
+                v.addWidget(note)
+                if not self.emu_box.count():
+                    self.hdf_ok = False
         self.emu_box.setCurrentIndex(max(0, self.emu_box.findData(last)))
         grid.addWidget(self.emu_box, 0, 1)
         grid.addWidget(QLabel("Amiga"), 1, 0)

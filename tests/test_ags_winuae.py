@@ -76,6 +76,12 @@ class AgsWinUAETest(unittest.TestCase):
         self.assertEqual(last["gfx_fullscreen_amiga"], "fullwindow")
         self.assertEqual(last["gfx_fullscreen_picasso"], "fullwindow")
 
+    def test_fs_uae_isnt_offered_a_set_up_with_an_rtg_card(self):
+        self.assertEqual(emulator.fsuae_cant(self.cfg), "")
+        with open(self.cfg, "a") as f:
+            f.write("gfxcard_size=128\ngfxcard_type=ZorroIII\n")
+        self.assertIn("RTG", emulator.fsuae_cant(self.cfg))
+
     def test_backslashes_are_folders_only_off_windows(self):
         with mock.patch.object(emulator.paths, "system", return_value="linux"):
             self.assertEqual(emulator._host_path(r".\\AGS_UAE\\Work.hdf"), "./AGS_UAE/Work.hdf")

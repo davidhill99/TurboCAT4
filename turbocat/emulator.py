@@ -844,6 +844,22 @@ def uae_drives(cfg, settings=None):
     return drives
 
 
+def fsuae_cant(cfg):
+    """Why FS-UAE can't start the Amiga this WinUAE / Amiberry configuration describes, or "".
+    A set-up with an RTG graphics card (AGS: its menu is an RTG screen, and its start-up asks the
+    emulator for its settings with uae-configuration, which FS-UAE doesn't answer) is made for
+    WinUAE: started in FS-UAE it stops at a 1> prompt."""
+    conf = dict(_uae_settings(cfg))
+    try:
+        rtg = float(conf.get("gfxcard_size", "0") or 0) > 0
+    except ValueError:
+        rtg = False
+    if rtg:
+        return (f"{os.path.basename(cfg)} is made for WinUAE: it uses an RTG graphics card, which "
+                "FS-UAE isn't given, so it would stop at a 1> prompt")
+    return ""
+
+
 FSUAE_CPUS = {"68000", "68010", "68020", "68030", "68040", "68060"}
 
 
