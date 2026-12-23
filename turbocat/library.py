@@ -58,13 +58,16 @@ def merge(entries):
     disk games, so a double-click starts the quickest) and "where" (each place, once)."""
     groups = {}
     for e in entries:
-        groups.setdefault((match_key(e["title"]), e["kind"] == "Demo"), []).append(e)
+        # by title alone: a loose disk counts as a game even when a menu calls it a demo
+        # (Spaceballs' 9 Fingers: a set of 2 disks, and a Demo in AGS)
+        groups.setdefault(match_key(e["title"]), []).append(e)
     out = []
     for copies in groups.values():
         copies.sort(key=lambda c: (c["item"] is None, c["where"].lower()))
         best = dict(copies[0])
         info = next((c["info"] for c in copies if c["info"]), {})
         best["info"] = info
+        best["kind"] = next((c["kind"] for c in copies if c["item"] is None), best["kind"])
         best["title"] = next((c["title"] for c in copies if c["item"] is None), best["title"])
         best["copies"] = copies
         best["places"] = list(dict.fromkeys(c["where"] for c in copies))

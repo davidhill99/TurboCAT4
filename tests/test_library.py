@@ -50,6 +50,18 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(lem["info"]["released"], "1993")
         self.assertEqual(library.where_text(lem, most=2), "Floppies · AGS_Drive +1 more")
 
+    def test_a_loose_set_and_a_menu_demo_of_the_same_name_are_one_row(self):
+        demo = dict(game("9 Fingers", kind="Demo"), picture="AGS2/9Fingers.iff")
+        self.hdf("/ssd/Extra.hdf", [demo])
+        loose = library.loose_entry(9, "9Fingers", "/home/d/Demos/9Fingers (1993)(Spaceballs)(Disk 1 of 2).adf")
+        entries = [loose] + library.hdf_entries(self.cat, [(self.ags, "/a.hdf"), (self.vision, "/v.hdf")] +
+                                                [(self.cat.db.execute("SELECT max(id) FROM media").fetchone()[0], "/ssd/Extra.hdf")])
+        rows = [g for g in library.merge(entries) if library.match_key(g["title"]) == library.match_key("9 Fingers")]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]["copies"]), 2)
+        self.assertEqual(rows[0]["kind"], "Demo")
+        self.assertEqual(rows[0]["shot"]["picture"], "AGS2/9Fingers.iff")    # the set gets the menu's picture
+
     def test_match_key_ignores_punctuation_the_and_versions(self):
         self.assertEqual(library.match_key("Lemmings 2: The Tribes"), library.match_key("Lemmings 2 - The Tribes v1.1"))
         self.assertNotEqual(library.match_key("Lemmings"), library.match_key("Lemmings 2"))
