@@ -72,6 +72,40 @@ class FindEmulatorsTest(unittest.TestCase):
                 mock.patch.object(emulator.shutil, "which", return_value=None):
             self.assertEqual(emulator.find_emulators(), {"winuae": [winuae]})
 
+    def linux_find(self):
+        with as_system("linux"), mock.patch.object(emulator.os.path, "expanduser",
+                                                   side_effect=lambda p: p.replace("~", self.tmp.name)), \
+                mock.patch.object(emulator.shutil, "which", return_value=None):
+            return emulator.find_emulators()
+
+    def runnable(self, *parts):
+        p = self.make(*parts)
+        os.chmod(p, 0o755)
+        return p
+
+    def test_linux_finds_a_winuae_appimage_in_an_appimages_folder(self):
+        app = self.runnable("Documents", "APPIMAGES", "WinUAE-6.1.0-2-x86_64.AppImage")
+        self.make("Documents", "APPIMAGES", "Joplin-3.5.12.AppImage")
+        self.assertEqual(self.linux_find(), {"winuae": [app]})
+
+    def test_linux_takes_the_newest_winuae_appimage(self):
+        old = self.runnable("Applications", "WinUAE-6.1.0-beta10-x86_64.AppImage")
+        new = self.runnable("Downloads", "WinUAE-6.1.0-2-x86_64.AppImage")
+        os.utime(old, (1000, 1000))
+        self.assertEqual(self.linux_find(), {"winuae": [new]})
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no 'runnable' bit")
+    def test_linux_skips_an_appimage_that_cant_run_yet(self):
+        p = self.make("Downloads", "WinUAE-6.1.0-2-x86_64.AppImage")
+        os.chmod(p, 0o644)
+        self.assertEqual(self.linux_find(), {})
+
+    def test_linux_prefers_winuae_on_the_path(self):
+        self.runnable("Applications", "WinUAE-6.1.0-2-x86_64.AppImage")
+        which = lambda name: "/usr/bin/winuae" if name == "winuae" else None
+        with as_system("linux"), mock.patch.object(emulator.shutil, "which", side_effect=which):
+            self.assertEqual(emulator.find_emulators(), {"winuae": ["/usr/bin/winuae"]})
+
     def test_mac_finds_the_apps(self):
         app = self.make("Applications", "FS-UAE.app", "Contents", "MacOS", "fs-uae")
         with as_system("mac"), mock.patch.object(emulator.os.path, "expanduser",

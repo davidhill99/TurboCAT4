@@ -7,6 +7,7 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **WinUAE on Linux.** TurboCAT now finds the new Linux port of WinUAE, on the PATH or as a WinUAE AppImage in ~/Applications, ~/Downloads, ~/Desktop, ~/.local/bin or any folder named like "AppImages" in your home or Documents folder (the newest one is used), and offers it under Play in emulator alongside Amiberry and FS-UAE.
 - **Fixed: "database is locked" while scanning a big hard disk image.** A scan of a large HDF
   (such as AGS or AmigaVision) holds the catalogue while it saves; resizing a column meanwhile
   made the window wait 30 seconds and then show an error. Settings changed during a scan now wait

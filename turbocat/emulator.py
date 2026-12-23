@@ -1,4 +1,4 @@
-"""Start a catalogued disk (or a set of disks) in Amiberry or FS-UAE.
+"""Start a catalogued disk (or a set of disks) in Amiberry, WinUAE or FS-UAE.
 
 TurboCAT picks a sensible Amiga for the disk (an A1200 for AGA titles, otherwise an A500), finds a
 matching Kickstart ROM by its contents (Amiga Forever's encrypted ROMs work when rom.key is beside
@@ -83,6 +83,42 @@ def _mac_emulators():
     return found
 
 
+# Linux: WinUAE's macOS/Linux port comes as an AppImage, which people keep in all sorts of places.
+APPIMAGE_DIRS = ["~/Applications", "~/AppImages", "~/.local/bin", "~/bin", "~/Downloads", "~/Desktop"]
+
+
+def _appimage_dirs():
+    """The usual AppImage folders, plus any folder in ~ or ~/Documents named like 'AppImages'."""
+    dirs = [os.path.expanduser(d) for d in APPIMAGE_DIRS]
+    for top in (os.path.expanduser("~"), os.path.expanduser("~/Documents")):
+        try:
+            names = sorted(os.listdir(top))
+        except OSError:
+            continue
+        dirs += [os.path.join(top, n) for n in names
+                 if n.lower().startswith("appimage") and os.path.isdir(os.path.join(top, n))]
+    return list(dict.fromkeys(dirs))
+
+
+def _linux_winuae():
+    """WinUAE on the PATH, or the newest runnable WinUAE*.AppImage in the usual folders."""
+    found = shutil.which("winuae") or shutil.which("winuae64")
+    if found:
+        return found
+    images = []
+    for d in _appimage_dirs():
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            p = os.path.join(d, n)
+            if (n.lower().startswith("winuae") and n.lower().endswith(".appimage")
+                    and os.path.isfile(p) and os.access(p, os.X_OK)):
+                images.append(p)
+    return max(images, key=os.path.getmtime) if images else None
+
+
 def find_emulators():
     """{'amiberry' | 'fs-uae' | 'winuae': [command...]} for those installed."""
     if paths.system() == "windows":
@@ -99,6 +135,9 @@ def find_emulators():
                 found["amiberry"] = ["flatpak", "run", AMIBERRY_FLATPAK]
         except Exception:
             pass
+    winuae = _linux_winuae()
+    if winuae:
+        found["winuae"] = [winuae]
     if shutil.which("fs-uae"):
         found["fs-uae"] = ["fs-uae"]
     return found
@@ -481,7 +520,8 @@ CONFIG_DIRS = {"amiberry": ["~/Amiberry/Configurations", "~/Amiberry/conf",
                             "~/Documents/Amiberry/Configurations"],
                "winuae": ["%PUBLIC%/Documents/Amiga Files/WinUAE/Configurations",
                           "~/Documents/Amiga Files/WinUAE/Configurations",
-                          "~/Documents/WinUAE/Configurations"]}
+                          "~/Documents/WinUAE/Configurations",
+                          "~/.local/share/WinUAE/Configurations"]}      # the Linux port's data folder
 
 
 def hard_disk(cat, top_ids):
