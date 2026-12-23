@@ -35,7 +35,7 @@ from . import APP_NAME, CONTACT, DONATE, LICENCE, VERSION
 from . import ags, amigaimg, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, replace, stats
 from .bootblock import best_title
 from .catalogue import Catalogue, matches, search_words
-from . import coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
+from . import library, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
 from .scanner import BIG_ARCHIVE, recheck, rescan_all, scan
 from .jobs import InfoWorker, OnlineAgainWorker, PictureWorker, TurboViewWorker
 
@@ -239,6 +239,7 @@ class Item:
     rebuild: tuple = ()         # (damaged files that can be put back, damaged files): repair.plan
     repaired_copy: int = 0      # the id of a repaired copy TurboCAT made of this damaged disk
     about: str = ""             # its Wikidata entry, when the game or utility was found (gameinfo)
+    games_inside: int = 0       # a hard disk image: how many games its menu (or WHDLoad folders) offers
     search_blob: str = field(default="", repr=False)
 
 
@@ -416,6 +417,10 @@ def load_items(cat, progress=None):
     vers.mark(items, cat)
     _link_repairs(items)
     _link_empty_covers(items)
+    inside = library.counts(cat, [it.id for it in items if it.type == "HDF"])
+    for it in items:
+        if it.type == "HDF":
+            it.games_inside = inside.get(it.id, 0)
     step("done")
     return items
 
@@ -709,7 +714,8 @@ def _title_line(it):
 
 def _type_line(it):
     """The small line under the name: the type, then year, publisher and tags in plain words."""
-    return " · ".join([it.type] + name_parts(_shown_name(it))[1])
+    inside = [_n(it.games_inside, "game")] if it.games_inside else []
+    return " · ".join([it.type] + inside + name_parts(_shown_name(it))[1])
 
 
 def star_rect(r):
@@ -2309,6 +2315,39 @@ class DiskGamesFilter(QSortFilterProxyModel):
         text = self.sourceModel().index(row, 0, parent).data(Qt.ItemDataRole.UserRole + 1)
         return matches(self.words, text)
 
+
+
+class CollectionGamesModel(DiskGamesModel):
+    """Games › every game in the collection (library.py): loose disks and archives, and the games
+    inside hard disk images, each game once with where its copies are."""
+    def __init__(self):
+        super().__init__(show_disk=False)
+
+    @staticmethod
+    def key(g):
+        c = g["copies"][0] if g.get("copies") else g
+        if c.get("item") is not None:
+            return favs.item_key(c.get("item_key", ""))
+        return favs.game_key(c["source"], c)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid():
+            return None
+        g = self.games[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole and index.column() == 1:
+            n = len(g["copies"])
+            return " · ".join(x for x in (self.facts(g), library.where_text(g),
+                                          f"{n} copies" if n > 1 else "") if x)
+        if role == Qt.ItemDataRole.ToolTipRole:
+            lines = [super().data(index, role).rsplit("\n", 1)[0], "", "Where it is:"]
+            for c in g["copies"]:
+                lines.append(f"  {c['where']}" + (" (hard disk)" if c["item"] is None else ""))
+            lines += ["", "Double-click to play it from " + g["copies"][0]["where"]
+                      + (" · right-click to choose another copy" if len(g["copies"]) > 1 else "")]
+            return "\n".join(lines)
+        if role == Qt.ItemDataRole.UserRole + 1:
+            return (super().data(index, role) or "") + " " + " ".join(g["places"])
+        return super().data(index, role)
 
 
 def read_file_tree(db, mid):
@@ -6476,6 +6515,7 @@ class MainWindow(QMainWindow):
         self.view_items.setToolTip("Your favourite disks and archives")
         self.view_games.setToolTip("Your favourite games and demos on hard disks")
         self.fav_games = []
+        self.all_games = None          # Games › Games: built when first shown (library.py)
         res_row.addWidget(self.fav_tunes_btn)
         res_row.addWidget(self.export_tunes_btn)
         sl.addLayout(res_row)
@@ -6588,6 +6628,29 @@ class MainWindow(QMainWindow):
                            and self.details.star_game(i.data(Qt.ItemDataRole.UserRole)))
         fv.selectionModel().currentRowChanged.connect(self._fav_game_changed)
         self.stack.addWidget(fv)
+        # Games › Games: every game in the collection, inside hard disks too, each once
+        self.games_model = CollectionGamesModel()
+        self.games_proxy = DiskGamesFilter()
+        self.games_proxy.setSourceModel(self.games_model)
+        gv = self.games_view = QTreeView()
+        gv.setObjectName("diskGames")
+        gv.setModel(self.games_proxy)
+        gv.setHeaderHidden(True)
+        gv.setRootIsDecorated(False)
+        gv.setUniformRowHeights(True)
+        gv.setFont(ui_font(14))
+        gv.setIconSize(QSize(16, 16))
+        gv.setAllColumnsShowFocus(True)
+        gv.header().setStretchLastSection(False)
+        gv.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        gv.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        gv.activated.connect(self._play_any_game)
+        gv.clicked.connect(lambda i: i.column() == 0 and on_star(gv, i)
+                           and self._star_any_game(i.data(Qt.ItemDataRole.UserRole)))
+        gv.selectionModel().currentRowChanged.connect(self._any_game_changed)
+        gv.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        gv.customContextMenuRequested.connect(self._any_game_menu)
+        self.stack.addWidget(gv)
         panel = QFrame()
         panel.setObjectName("panel")
         pl = QVBoxLayout(panel)
@@ -7005,6 +7068,7 @@ class MainWindow(QMainWindow):
     def _make_sets(self):
         self.set_rows, self.member_of, self.disk_no = make_set_items(self.all_items)
         self.fav_games = ags.favourite_games(self.cat)
+        self.all_games = None
 
     def _grouped(self, shown, text):
         """Replace the disks of each multi-disk set with the set's own row (where its first
@@ -7147,6 +7211,116 @@ class MainWindow(QMainWindow):
                          and on_star(self.fav_view, index)):
             return
         self.play_in_emulator([g["mid"]], game=g)
+
+    # -------------------------------------------------------------- Games › every game
+    def _build_all_games(self):
+        """Every game, once (library.py): the game items shown in the list (a set as one), and
+        the games inside the hard disk images."""
+        entries, hdfs, seen = [], [], set()
+        for it in self.all_items:
+            if it.spare_of or it.version_of:
+                continue
+            if it.type == "HDF":
+                hdfs.append((it.id, it.path))
+                continue
+            if not it.game:
+                continue
+            row = self.member_of.get(it.id, it)
+            if row.id in seen:
+                continue
+            seen.add(row.id)
+            title = name_parts(row.file)[0] if row.members else _title_line(it)
+            entries.append(library.loose_entry(row.id, title, row.path, it.key))
+        entries += library.hdf_entries(self.cat, hdfs)
+        self.all_games = library.merge(entries)
+
+    def _fill_all_games(self, text):
+        """Games › Games: every game in the collection, inside hard disk images too."""
+        if self.all_games is None:
+            self._build_all_games()
+        idx = self.games_view.currentIndex()
+        was = idx.data(Qt.ItemDataRole.UserRole)["title"] if idx.isValid() else None
+        self.games_model.starred = favs.load(self.cat)
+        self.games_model.set_games(self.all_games)
+        self.games_proxy.set_text(text)
+        n = self.games_proxy.rowCount()
+        inside = sum(1 for g in self.all_games if any(c["item"] is None for c in g["copies"]))
+        self.result_label.setText(
+            _n(n, "game") + (f" matching “{text}”" if text else
+                             f" · {inside:,} of them on hard disks · double-click to play"))
+        if not n:
+            self.message.setText(f"No games match “{text}”." if text else "No games in the catalogue.")
+            self.stack.setCurrentWidget(self.message)
+            return
+        self.stack.setCurrentWidget(self.games_view)
+        rows = [self.games_proxy.index(i, 0) for i in range(n)]
+        self.games_view.setCurrentIndex(next(
+            (i for i in rows if i.data(Qt.ItemDataRole.UserRole)["title"] == was), rows[0]))
+
+    def _show_copy(self, c):
+        """Show the item a copy of a game is (or is on), and a hard disk game's screenshot."""
+        it = next((x for x in self.set_rows + self.all_items if x.id == c["mid"]), None)
+        if it is not None and (self.details.item is None or self.details.item.id != it.id):
+            self.current_id = it.id
+            self.details.show_item(it)
+        if c["item"] is None:
+            self.details.show_game_picture(c, at_top=True)
+
+    def _any_game_changed(self, current, _previous=None):
+        g = current.data(Qt.ItemDataRole.UserRole) if current.isValid() else None
+        if g is None:
+            return
+        self._show_copy(g["copies"][0])
+        self.play_top.setText("Play")
+        self.play_top.setEnabled(True)
+        self.play_top.setToolTip("Start this game from " + g["copies"][0]["where"])
+
+    def _play_copy(self, c):
+        if c["item"] is None:
+            self.play_in_emulator([c["mid"]], game=c)
+            return
+        row = next((x for x in self.set_rows if x.id == c["item"]), None)
+        self.play_in_emulator(list(row.members) if row is not None else [c["item"]])
+
+    def _play_any_game(self, index):
+        g = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
+        if g is None or (QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton
+                         and on_star(self.games_view, index)):
+            return
+        self._play_copy(g["copies"][0])
+
+    def _any_game_menu(self, pos):
+        index = self.games_view.indexAt(pos)
+        g = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
+        if g is None:
+            return
+        menu = QMenu(self)
+        for c in g["copies"]:
+            where = c["where"] + (" (hard disk)" if c["item"] is None else "")
+            menu.addAction(f"Play from {where}", lambda c=c: self._play_copy(c))
+        menu.addSeparator()
+        for c in g["copies"]:
+            menu.addAction(f"Show {c['where']} in the list", lambda c=c: self._show_copy_in_list(c))
+        menu.exec(self.games_view.viewport().mapToGlobal(pos))
+
+    def _show_copy_in_list(self, c):
+        """Back to the list of items, with the copy's item (or its hard disk) selected."""
+        self.current_id = c["mid"]
+        self.view_items.setChecked(True)
+        if c["item"] is None:
+            self.set_filter("all")             # a hard disk isn't always listed among the games
+        else:
+            self.run_search()
+
+    def _star_any_game(self, g):
+        c = g["copies"][0]
+        if c["item"] is None:
+            self.details.star_game(c)
+        else:
+            row = next((x for x in self.set_rows + self.all_items if x.id == c["item"]), None)
+            if row is not None:
+                self._star_items([row], not row.favourite)
+        self.games_model.set_starred(favs.load(self.cat))
 
     def _star_items(self, rows, on):
         by_id = {it.id: it for it in self.all_items}
@@ -7482,6 +7656,11 @@ class MainWindow(QMainWindow):
         the emulator."""
         if self.stack.currentWidget() is self.fav_view:       # Favourites › Games
             self._play_fav_game(self.fav_view.currentIndex())
+            return
+        if self.stack.currentWidget() is self.games_view:     # Games › Games
+            idx = self.games_view.currentIndex()
+            if idx.isValid():
+                self._play_copy(idx.data(Qt.ItemDataRole.UserRole)["copies"][0])
             return
         ids = self.selected_ids()
         chosen = [it for it in self.model.items if it.id in set(ids)]
@@ -9118,9 +9297,22 @@ class MainWindow(QMainWindow):
         self.fav_tunes_btn.setVisible(music_view and self.tune_view)
         self.tunes_from.setVisible(music_view and self.tune_view and self._fill_tunes_from())
         favs_view = self.filter == "favs" and bool(self.fav_games)
+        games_filter = self.filter == "games" and bool(self.all_items)
         for b in (self.view_items, self.view_games):
-            b.setVisible(favs_view)
-        self.view_games.setText(f"Games  {len(self.fav_games):,}")
+            b.setVisible(favs_view or games_filter)
+        if games_filter:
+            if self.all_games is None:
+                self._build_all_games()
+            self.view_games.setText(f"Games  {len(self.all_games):,}")
+            self.view_items.setText(f"Items  {len(shown):,}")
+            self.view_items.setToolTip("The disks, sets and archives that are games, a hard disk as one item")
+            self.view_games.setToolTip("Every game you have, one row each, including those inside "
+                                       "hard disk images (AGS, AmigaVision), with where its copies are")
+        else:
+            self.view_games.setText(f"Games  {len(self.fav_games):,}")
+            self.view_items.setText("Items")
+            self.view_items.setToolTip("Your favourite disks and archives")
+            self.view_games.setToolTip("Your favourite games and demos on hard disks")
         if favs_view and not shown and not text:
             self.view_games.setChecked(True)            # only games are starred
         if not self.all_items and self.loading:
@@ -9134,6 +9326,8 @@ class MainWindow(QMainWindow):
             self._fill_tunes(text)
         elif favs_view and self.view_games.isChecked():
             self._fill_fav_games(text)
+        elif games_filter and self.view_games.isChecked():
+            self._fill_all_games(text)
         elif not shown and text and self.filter != "all":
             self.message.setText(f"No {label.lower()} among the items that match “{text}”.")
             self.stack.setCurrentWidget(self.message)
