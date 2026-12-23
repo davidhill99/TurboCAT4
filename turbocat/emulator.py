@@ -1038,8 +1038,8 @@ def display_args(emulator, display):
                  "-s", "gfx_center_vertical=smart"]
         if display == "1080p":
             return ["-s", "gfx_width_windowed=1920", "-s", "gfx_height_windowed=1080"] + shape
-        if display == "fullscreen":
-            return ["-s", "gfx_fullscreen_amiga=fullwindow"] + shape     # borderless, at the screen's size
+        if display == "fullscreen":      # borderless, at the screen's size; RTG screens too (AGS's menu)
+            return ["-s", "gfx_fullscreen_amiga=fullwindow", "-s", "gfx_fullscreen_picasso=fullwindow"] + shape
         return []
     if display == "1080p":
         return ["--window_width=1920", "--window_height=1080", "--keep_aspect=1"]
@@ -1075,9 +1075,20 @@ def _winuae(base, settings):
     return list(base) + ["-f", cfg]
 
 
+def config_display(display):
+    """The screen choice as settings at the end of a set-up's own configuration (hdf_config), which
+    win over what it says (AGS's says a window): the same for Amiberry and WinUAE."""
+    if display == "fullscreen":
+        return [("gfx_fullscreen_amiga", "fullwindow"), ("gfx_fullscreen_picasso", "fullwindow")]
+    if display == "1080p":
+        return [("gfx_fullscreen_amiga", "false"), ("gfx_fullscreen_picasso", "false"),
+                ("gfx_width_windowed", 1920), ("gfx_height_windowed", 1080)]
+    return [("gfx_fullscreen_amiga", "false"), ("gfx_fullscreen_picasso", "false")]
+
+
 def _winuae_display(display):
     if display == "fullscreen":
-        return [("gfx_fullscreen_amiga", "fullwindow")]
+        return [("gfx_fullscreen_amiga", "fullwindow"), ("gfx_fullscreen_picasso", "fullwindow")]
     if display == "1080p":
         return [("gfx_width_windowed", 1920), ("gfx_height_windowed", 1080)]
     return []

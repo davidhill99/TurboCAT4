@@ -61,6 +61,21 @@ class AgsWinUAETest(unittest.TestCase):
         self.assertIn(f"uaehf6=dir,rw,DH6:SHARED:{shared},0", out)
         self.assertIn(f"kickstart_rom_file={os.path.normpath(self.rom)}", out)
 
+    def test_full_screen_wins_over_the_set_ups_window(self):
+        """AGS's file says a window (gfx_fullscreen_amiga=false); Full screen in Play must win,
+        for its RTG menu screen too."""
+        with open(self.cfg, "a") as f:
+            f.write("gfx_fullscreen_amiga=false\ngfx_fullscreen_picasso=false\n")
+        games = os.path.join(self.ags, "Games.hdf")
+        out = open(emulator.hdf_config(self.cfg, games, games, read_only=True,
+                                       extra=emulator.config_display("fullscreen"))).read().splitlines()
+        last = {}
+        for line in out:
+            k, _, v = line.partition("=")
+            last[k] = v
+        self.assertEqual(last["gfx_fullscreen_amiga"], "fullwindow")
+        self.assertEqual(last["gfx_fullscreen_picasso"], "fullwindow")
+
     def test_backslashes_are_folders_only_off_windows(self):
         with mock.patch.object(emulator.paths, "system", return_value="linux"):
             self.assertEqual(emulator._host_path(r".\\AGS_UAE\\Work.hdf"), "./AGS_UAE/Work.hdf")

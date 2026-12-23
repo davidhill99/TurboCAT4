@@ -4983,7 +4983,8 @@ class PlayDialog(QDialog):
                 self.accept()
                 return
             if cfg:
-                cfg = emulator.hdf_config(cfg, src, use, read_only, share=share)
+                cfg = emulator.hdf_config(cfg, src, use, read_only, share=share,
+                                          extra=emulator.config_display(display))
             cmd = emulator.hdf_command(emu, self.emulators[emu], mdl, self.roms.get(mdl), use, read_only,
                                        emulator.hdf_geometry(self.hdf), config=cfg, display=display)
             emulator.launch(cmd)
