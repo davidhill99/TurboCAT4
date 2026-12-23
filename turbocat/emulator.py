@@ -595,9 +595,17 @@ def _same_file(a, b):
         return False
 
 
+def _host_path(p):
+    """A path from a Windows WinUAE configuration (.\\AGS_UAE\\Work.hdf, or .\\\\AGS_UAE\\\\Work.hdf in
+    uaehf lines) with / between folders on Linux and macOS, where \\ is just a character."""
+    if paths.system() == "windows" or "\\" not in p:
+        return p
+    return re.sub(r"\\+", "/", p)
+
+
 def _resolve(p, cfg_dir, settings):
     """Where a hardfile path in a config is: absolute, or in the emulator's hard drive folder."""
-    p = _expand(_unquote(p))
+    p = _host_path(_expand(_unquote(p)))
     if os.path.isabs(p):
         return p
     for base in (settings.get("harddrive_path", ""), cfg_dir, "~/Amiberry/HardDrives"):
@@ -611,7 +619,11 @@ def configs_for(emu, hdf, settings=None):
     the ones that boot from it (DH0, or the first hard drive) before the rest."""
     settings = amiberry_settings() if settings is None and emu == "amiberry" else (settings or {})
     found = []
-    for d in _config_dirs(emu, settings):
+    beside = [os.path.dirname(os.path.abspath(hdf))]
+    beside.append(os.path.dirname(beside[0]))     # e.g. WinUAE/AGS_UAE.uae for WinUAE/AGS_UAE/Games.hdf
+    dirs = _config_dirs(emu, settings)
+    dirs += [d for d in beside if os.path.isdir(d) and d not in dirs]
+    for d in dirs:
         for cfg in sorted(glob.glob(os.path.join(glob.escape(d), "*.uae"))):
             try:
                 with open(cfg, encoding="utf-8", errors="replace") as f:
@@ -702,6 +714,42 @@ def whd_archive_command(base, rom, archive, display="window"):
     return list(base) + ["-f", cfg, "-G"] + display_args("amiberry", display) + ["--autoload", archive]
 
 
+ROM_KEYS = ("kickstart_rom_file", "kickstart_ext_rom_file", "flash_file", "cart_file")
+
+
+def _absolute(p, cfg_dir, settings):
+    """p made absolute if it is relative and found (the copy hdf_config writes is in another
+    folder, so a relative path would no longer lead anywhere); otherwise left as it is."""
+    where = _resolve(p, cfg_dir, settings)
+    return where if os.path.isabs(where) and os.path.exists(where) else p
+
+
+def _absolute_hardfile(value, span, cfg_dir, settings):
+    old = value[span[0]:span[1]]
+    new = _absolute(old, cfg_dir, settings)
+    if new == old:
+        return value
+    return value[:span[0]] + (f'"{new}"' if "," in new else new) + value[span[1]:]
+
+
+def _absolute_folder(value, typed, cfg_dir, settings):
+    """filesystem2=rw,DH6:SHARED:.\\AGS_UAE\\SHARED,0  or  uaehf6=dir,rw,DH6:SHARED:...,0"""
+    head, _, pri = value.rpartition(",")
+    lead = 2 if typed else 1
+    parts = head.split(",", lead)
+    if len(parts) <= lead:
+        return value
+    dev, c1, rest = parts[lead].partition(":")
+    vol, c2, path = rest.partition(":")
+    if not (c1 and c2 and path):
+        return value
+    new = _absolute(path, cfg_dir, settings)
+    if new == path:
+        return value
+    parts[lead] = f"{dev}:{vol}:{new}"
+    return ",".join(parts) + "," + pri
+
+
 def hdf_config(cfg, hdf, use, read_only, extra=(), share=None):
     """A copy of the emulator configuration `cfg`, written to TurboCAT's play folder, with the
     hardfile `hdf` replaced by `use` (a copy, or the original read-only). Other drives in it are
@@ -726,6 +774,12 @@ def hdf_config(cfg, hdf, use, read_only, extra=(), share=None):
             else:
                 parts[1] = access
             line = f"{key}=" + ",".join(parts)
+        elif span:
+            line = f"{key}=" + _absolute_hardfile(value, span, cfg_dir, settings)
+        elif eq and (k == "filesystem2" or (re.fullmatch(r"uaehf\d+", k) and value.startswith("dir,"))):
+            line = f"{key}=" + _absolute_folder(value, k != "filesystem2", cfg_dir, settings)
+        elif eq and k in ROM_KEYS and value.strip():
+            line = f"{key}=" + _absolute(value.strip(), cfg_dir, settings)
         elif k == "use_gui":
             continue                       # start straight away, as Play always does
         out.append(line)

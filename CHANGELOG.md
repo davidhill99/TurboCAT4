@@ -7,6 +7,7 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **AGS and other WinUAE set-ups.** Play in emulator now also finds a WinUAE settings file beside a hard disk image or in the folder above it (AGS keeps AGS_UAE.uae next to its AGS_UAE folder), reads its Windows-style .\ paths on Linux and macOS, and writes the copy it starts with every drive and ROM path made absolute, so the whole set-up boots from TurboCAT.
 - **WinUAE on Linux.** TurboCAT now finds the new Linux port of WinUAE, on the PATH or as a WinUAE AppImage in ~/Applications, ~/Downloads, ~/Desktop, ~/.local/bin or any folder named like "AppImages" in your home or Documents folder (the newest one is used), and offers it under Play in emulator alongside Amiberry and FS-UAE.
 - **Fixed: "database is locked" while scanning a big hard disk image.** A scan of a large HDF
   (such as AGS or AmigaVision) holds the catalogue while it saves; resizing a column meanwhile
