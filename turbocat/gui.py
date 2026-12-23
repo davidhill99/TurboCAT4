@@ -4639,24 +4639,34 @@ class PlayDialog(QDialog):
             box.addItem("A copy, kept for next time" + ("" if ready else f" (copied first: {_mb(size)})"), "copy")
         if not pfs3:
             box.addItem("The original, read-only", "ro")
+        box.addItem("The original, and the Amiga can change it", "rw")
+        last = (self.cat.get_meta("hdf_use", {}) or {}).get(os.path.basename(src))
+        if box.findData(last) >= 0:
+            box.setCurrentIndex(box.findData(last))
         row.addWidget(lab)
         row.addWidget(box, 1)
         v.addLayout(row)
-        notes = []
+        copy_note = ""
         if pfs3:
-            notes.append("This disk uses PFS3, which writes to its disk as it starts, so it can't start "
-                         "read-only: the emulator gets a copy, and the original is never changed.")
-        else:
-            notes.append("Read-only keeps the original exactly as it is, but programs can't save to it.")
+            copy_note = ("This disk uses PFS3, which writes to its disk as it starts, so it can't start "
+                         "read-only. ")
         if not room:
-            notes.append(f"There isn't room for a copy ({_mb(size)} needed, {_mb(free)} free).")
-            if pfs3:
-                self.hdf_ok = False
+            copy_note += f"There isn't room for a copy ({_mb(size)} needed, {_mb(free)} free). "
         elif not ready:
-            notes.append(f"The copy is kept in {_esc(os.path.dirname(emulator.hdf_copy_path(src)))}, so "
-                         "the next start is quick and what the Amiga saved is still there; delete it "
-                         "there to get the space back.")
-        v.addWidget(_wrap_label(" ".join(notes), ui_font(12), "muted"))
+            copy_note += (f"The copy is kept in {_esc(os.path.dirname(emulator.hdf_copy_path(src)))}, so "
+                          "the next start is quick and what the Amiga saved is still there; delete it "
+                          "there to get the space back.")
+        else:
+            copy_note += "The copy is ready, with what the Amiga saved last time."
+        says = {"copy": copy_note,
+                "ro": "Read-only keeps the original exactly as it is, but programs can't save to it.",
+                "rw": "No copy: the Amiga uses the image itself, as when you start it in the emulator "
+                      "yourself, so saves and settings stick, and the image changes as you play. Keep a "
+                      "backup of it (or the download it came from) if you'd want to go back."}
+        note = _wrap_label("", ui_font(12), "muted")
+        box.currentIndexChanged.connect(lambda _: note.setText(says.get(box.currentData(), "")))
+        note.setText(says.get(box.currentData(), ""))
+        v.addWidget(note)
 
     def _hdf_config(self):
         """The emulator's own configuration for this image, if it has one (Amiberry, WinUAE)."""
@@ -4730,10 +4740,14 @@ class PlayDialog(QDialog):
 
     def _start_hdf(self, emu, mdl, display):
         src = self.hdf["source"]
-        read_only = self.hdf_box.currentData() == "ro"
+        mode = self.hdf_box.currentData()
+        read_only = mode == "ro"
+        remember = dict(self.cat.get_meta("hdf_use", {}) or {})
+        remember[os.path.basename(src)] = mode            # offered first next time
+        self.cat.set_meta("hdf_use", remember)
         use = src
         try:
-            if not read_only:
+            if mode == "copy":
                 use = self._copy_hdf(src)
                 if use is None:
                     return                         # stopped
