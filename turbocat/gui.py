@@ -2546,6 +2546,75 @@ class GameCard(QWidget):
             self.picture.set_picture(path)
 
 
+class IndexStrip(QWidget):
+    """# A B C ... Z down the side of the Games list: click or drag to jump to the first title
+    starting with that letter (# for 0-9 and the rest). Letters with no titles are greyed."""
+    LETTERS = "#" + "".join(chr(c) for c in range(ord("A"), ord("Z") + 1))
+    jump = Signal(int)                    # the list row to go to
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedWidth(24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.first = {}                   # letter -> first row with it
+        self.hot = ""
+        self.setToolTip("Jump to a letter: click, or drag up and down")
+
+    @staticmethod
+    def letter(title):
+        """The letter a title is filed under, as the list sorts it ('The Chaos Engine': C)."""
+        k = pictures.normal(title)[:1].upper()
+        return k if "A" <= k <= "Z" else "#"
+
+    def set_rows(self, titles):
+        self.first = {}
+        for n, t in enumerate(titles):
+            self.first.setdefault(self.letter(t), n)
+        self.update()
+
+    def _letter_at(self, y):
+        h = self.height() / len(self.LETTERS)
+        return self.LETTERS[max(0, min(len(self.LETTERS) - 1, int(y / h)))]
+
+    def _go(self, y):
+        want = self._letter_at(y)
+        # that letter, or the next one that has titles
+        for ch in self.LETTERS[self.LETTERS.index(want):]:
+            if ch in self.first:
+                if ch != self.hot:
+                    self.hot = ch
+                    self.update()
+                    self.jump.emit(self.first[ch])
+                return
+
+    def mousePressEvent(self, e):
+        self._go(e.position().y())
+
+    def mouseMoveEvent(self, e):
+        if e.buttons() & Qt.MouseButton.LeftButton:
+            self._go(e.position().y())
+
+    def mouseReleaseEvent(self, e):
+        self.hot = ""
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        h = self.height() / len(self.LETTERS)
+        size = max(8, min(12, int(h * 0.75)))
+        for i, ch in enumerate(self.LETTERS):
+            r = QRectF(0, i * h, self.width(), h)
+            if ch == self.hot:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(C["accent"])
+                d = min(r.width(), r.height()) - 1
+                p.drawEllipse(QRectF(r.center().x() - d / 2, r.center().y() - d / 2, d, d))
+            p.setFont(ui_font(size, QFont.Weight.DemiBold))
+            p.setPen(QColor("white") if ch == self.hot else C["accent"] if ch in self.first else C["line"])
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, ch)
+
+
 class ShotReader(QThread):
     """Reads hard disk menus' screenshots for the Games list in the background (library.shots)."""
     got = Signal(str, str, object)
@@ -6903,7 +6972,15 @@ class MainWindow(QMainWindow):
         gv.selectionModel().currentRowChanged.connect(self._any_game_changed)
         gv.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         gv.customContextMenuRequested.connect(self._any_game_menu)
-        self.stack.addWidget(gv)
+        self.games_index = IndexStrip()
+        self.games_index.jump.connect(self._jump_to_row)
+        self.games_page = QWidget()
+        gl = QHBoxLayout(self.games_page)
+        gl.setContentsMargins(0, 0, 0, 0)
+        gl.setSpacing(0)
+        gl.addWidget(gv, 1)
+        gl.addWidget(self.games_index)
+        self.stack.addWidget(self.games_page)
         panel = QFrame()
         panel.setObjectName("panel")
         pl = QVBoxLayout(panel)
@@ -7499,6 +7576,8 @@ class MainWindow(QMainWindow):
         self.games_model.set_games(self.all_games)
         self.games_proxy.set_text(text)
         n = self.games_proxy.rowCount()
+        self.games_index.set_rows([self.games_proxy.index(i, 0).data(Qt.ItemDataRole.UserRole)["title"]
+                                   for i in range(n)])
         inside = sum(1 for g in self.all_games if any(c["item"] is None for c in g["copies"]))
         self.result_label.setText(
             _n(n, "game") + (f" matching “{text}”" if text else
@@ -7507,7 +7586,7 @@ class MainWindow(QMainWindow):
             self.message.setText(f"No games match “{text}”." if text else "No games in the catalogue.")
             self.stack.setCurrentWidget(self.message)
             return
-        self.stack.setCurrentWidget(self.games_view)
+        self.stack.setCurrentWidget(self.games_page)
         rows = [self.games_proxy.index(i, 0) for i in range(n)]
         self.games_view.setCurrentIndex(next(
             (i for i in rows if i.data(Qt.ItemDataRole.UserRole)["title"] == was), rows[0]))
@@ -7520,6 +7599,12 @@ class MainWindow(QMainWindow):
             self.details.show_item(it)
         if c["item"] is None:
             self.details.show_game_picture(c, at_top=True)
+
+    def _jump_to_row(self, row):
+        """The index strip: the first game under that letter, at the top of the list."""
+        idx = self.games_proxy.index(row, 0)
+        self.games_view.setCurrentIndex(idx)
+        self.games_view.scrollTo(idx, QAbstractItemView.ScrollHint.PositionAtTop)
 
     def _read_shots(self):
         """Read the screenshots the Games list is waiting for, a batch at a time, in the background."""
@@ -7908,7 +7993,7 @@ class MainWindow(QMainWindow):
         """The toolbar's Play: on when what is selected can be played, and says what it plays."""
         ids = set(self.selected_ids())
         chosen = [it for it in self.model.items if it.id in ids]
-        if self.stack.currentWidget() is self.games_view:          # Games › By game
+        if self.stack.currentWidget() is self.games_page:          # Games › By game
             on, text = self.games_view.currentIndex().isValid(), "Play"
         elif not chosen:
             on, text = False, "Play"
@@ -7933,7 +8018,7 @@ class MainWindow(QMainWindow):
         if self.stack.currentWidget() is self.fav_view:       # Favourites › Games
             self._play_fav_game(self.fav_view.currentIndex())
             return
-        if self.stack.currentWidget() is self.games_view:     # Games › Games
+        if self.stack.currentWidget() is self.games_page:     # Games › Games
             idx = self.games_view.currentIndex()
             if idx.isValid():
                 self._play_copy(idx.data(Qt.ItemDataRole.UserRole)["copies"][0])

@@ -7,6 +7,7 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **A–Z beside the Games list.** A # A–Z strip down the side of Games › By game: click a letter, or drag up and down it, to jump to the first title under it (# is 0–9); letters with no titles are greyed and follow the search. Typing a title's first letters while the list has focus jumps too.
 - **FS-UAE left out where it can't work.** A hard disk set up for WinUAE with an RTG graphics card (AGS) no longer offers FS-UAE in Play, and says why: it stopped at a 1> prompt ("uae-configuration failed"). It starts in WinUAE or Amiberry.
 - **Full screen means full screen.** A hard disk started from its own set-up (AGS, AmigaVision) now follows the Screen choice in Play instead of the set-up's own window setting, in Amiberry and WinUAE, and full screen also covers RTG screens such as AGS's menu.
 - **Games list, clearer and with pictures.** The Games chip now counts every game, including those inside hard disks, and opens the one-row-per-game list; the switch reads By game / By disk. Each row has the game's picture (the AGS menu's own screenshot, read in the background and kept, or the disk's picture), year, maker, players and what it needs, and where its copies are. Choosing a game shows it in the right-hand panel: big picture, details, and each copy with its own Play and Show.
