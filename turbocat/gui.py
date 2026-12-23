@@ -2320,8 +2320,38 @@ class DiskGamesFilter(QSortFilterProxyModel):
 class CollectionGamesModel(DiskGamesModel):
     """Games › every game in the collection (library.py): loose disks and archives, and the games
     inside hard disk images, each game once with where its copies are."""
+
+    want = Signal()                   # screenshots are needed: the window reads them (ShotReader)
+
     def __init__(self):
         super().__init__(show_disk=False)
+        self.queue, self.asked, self.rows_of = [], set(), {}
+
+    def set_games(self, games):
+        super().set_games(games)
+        self.rows_of = {}
+        for n, g in enumerate(games):
+            if g.get("shot"):
+                self.rows_of.setdefault((g["shot"]["source"], g["shot"]["picture"]), []).append(n)
+
+    def picture(self, g, row=None):
+        """The picture for a game's row: its menu screenshot once read (asked for if not), else a
+        loose copy's picture, else None."""
+        c = g.get("shot")
+        if c is not None:
+            path = library.shot_path(c["source"], c["picture"])
+            if os.path.exists(path):
+                return path
+            key = (c["source"], c["picture"])
+            if key not in self.asked:
+                self.asked.add(key)
+                self.queue.append(key)
+                self.want.emit()
+        return g.get("pic") or None
+
+    def shot_read(self, source, picture, path):
+        for n in self.rows_of.get((source, picture), []):
+            self.dataChanged.emit(self.index(n, 0), self.index(n, 1))
 
     @staticmethod
     def key(g):
@@ -2346,8 +2376,187 @@ class CollectionGamesModel(DiskGamesModel):
                       + (" · right-click to choose another copy" if len(g["copies"]) > 1 else "")]
             return "\n".join(lines)
         if role == Qt.ItemDataRole.UserRole + 1:
-            return (super().data(index, role) or "") + " " + " ".join(g["places"])
+            return " ".join([super().data(index, role) or "", g.get("line", "")] + g["places"])
         return super().data(index, role)
+
+
+class GameRowDelegate(QStyledItemDelegate):
+    """Games › By game: a row like the main list's: star, picture, name, then year, maker and
+    players underneath, and where its copies are at the right."""
+    PAD, STAR_W, SLOT_W, SLOT_H, ROW_H = 8, 24, 72, 46, 60
+
+    def __init__(self, model, parent=None):
+        super().__init__(parent)
+        self.model = model
+
+    def sizeHint(self, opt, index):
+        return QSize(400, self.ROW_H)
+
+    def paint(self, p, opt, index):
+        src = index.model().mapToSource(index) if hasattr(index.model(), "mapToSource") else index
+        g = index.data(Qt.ItemDataRole.UserRole)
+        if g is None:
+            return
+        r = opt.rect
+        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(r, C["accent-tint"] if selected else C["surface"])
+        p.setPen(QPen(C["row-line"], 1))
+        p.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
+        if selected:
+            p.fillRect(r.left(), r.top(), 3, r.height(), C["accent"])
+        x = r.left() + self.PAD
+        starred = CollectionGamesModel.key(g) in self.model.starred
+        p.drawPixmap(x, r.top() + (r.height() - 16) // 2, icon("star" if starred else "star-off", 16))
+        x += self.STAR_W
+        sx, sy = x, r.top() + (r.height() - self.SLOT_H) // 2
+        path = self.model.picture(g, src.row())
+        pm = thumb(path, self.SLOT_W, self.SLOT_H) if path else None
+        if pm is not None:
+            px, py = sx + (self.SLOT_W - pm.width()) // 2, sy + (self.SLOT_H - pm.height()) // 2
+            p.drawPixmap(px, py, pm)
+            p.setPen(QPen(C["line"], 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(px, py, pm.width() - 1, pm.height() - 1)
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(C["neutral-tint"])
+            p.drawRoundedRect(QRectF(sx, sy, self.SLOT_W, self.SLOT_H), 4, 4)
+            p.drawPixmap(sx + (self.SLOT_W - 24) // 2, sy + (self.SLOT_H - 24) // 2, icon("game", 24))
+        x += self.SLOT_W + 12
+        f1, f2, f3 = ui_font(14, QFont.Weight.Medium), data_font(12), ui_font(12)
+        fm1, fm2, fm3 = QFontMetrics(f1), QFontMetrics(f2), QFontMetrics(f3)
+        n = len(g["copies"])
+        where = library.where_text(g) + (f"  ·  {n} copies" if n > 1 else "")
+        ww = min(fm3.horizontalAdvance(where) + 6, int(r.width() * 0.4))
+        right = r.right() - self.PAD - ww
+        tw = right - 16 - x
+        y = r.top() + (r.height() - fm1.height() - fm2.height()) / 2
+        p.setFont(f1)
+        p.setPen(C["ink"])
+        p.drawText(QRectF(x, y, tw, fm1.height()), Qt.AlignmentFlag.AlignLeft,
+                   fm1.elidedText(g["title"], Qt.TextElideMode.ElideRight, int(tw)))
+        p.setFont(f2)
+        p.setPen(C["ink-muted"])
+        p.drawText(QRectF(x, y + fm1.height(), tw, fm2.height()), Qt.AlignmentFlag.AlignLeft,
+                   fm2.elidedText(library.facts(g), Qt.TextElideMode.ElideRight, int(tw)))
+        p.setFont(f3)
+        p.drawText(QRectF(right, r.top(), ww, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                   fm3.elidedText(where, Qt.TextElideMode.ElideRight, ww))
+        p.restore()
+
+
+class GameCard(QWidget):
+    """The right-hand panel for a game in Games › By game: its picture, what is known about it, and
+    each copy with its own Play."""
+    FACTS = (("developer", "Developer"), ("publisher", "Publisher"), ("group", "Group"),
+             ("released", "Released"), ("players", "Players"), ("hardware", "Needs"),
+             ("language", "Language"), ("country", "Country"))
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("detailsPage")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 20, 20, 20)
+        v.setSpacing(14)
+        self.kicker = _wrap_label("", data_font(13), "muted")
+        self.title = _wrap_label("", ui_font(24, QFont.Weight.Bold))
+        self.line = _wrap_label("", ui_font(13), "muted")
+        for w in (self.kicker, self.title, self.line):
+            w.setTextFormat(Qt.TextFormat.PlainText)
+            v.addWidget(w)
+        self.picture = PictureView()
+        v.addWidget(self.picture)
+        self.grid = QGridLayout()
+        self.grid.setHorizontalSpacing(16)
+        self.grid.setVerticalSpacing(6)
+        v.addLayout(self.grid)
+        head = QLabel("WHERE IT IS")
+        head.setFont(ui_font(12, QFont.Weight.DemiBold))
+        head.setObjectName("muted")
+        v.addWidget(head)
+        self.copies = QVBoxLayout()
+        self.copies.setSpacing(8)
+        v.addLayout(self.copies)
+        v.addStretch(1)
+        self.game = None
+
+    @staticmethod
+    def _clear(layout):
+        while layout.count():
+            it = layout.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+            elif it.layout():
+                GameCard._clear(it.layout())
+
+    def show_game(self, g, picture, on_play, on_show):
+        self.game = g
+        n = len(g["copies"])
+        kind = {"Demo": "DEMO", "DiskMag": "DISK MAGAZINE", "MusicDisk": "MUSIC DISK"}.get(g["kind"], "GAME")
+        self.kicker.setText(kind + (f" · {n} COPIES" if n > 1 else ""))
+        self.title.setText(g["title"])
+        self.line.setText(library.facts(g))
+        self.set_picture(picture)
+        self._clear(self.grid)
+        i = g.get("info") or {}
+        row = 0
+        for key, label in self.FACTS:
+            if i.get(key):
+                a = QLabel(label)
+                a.setFont(ui_font(13))
+                a.setObjectName("muted")
+                b = _wrap_label(str(i[key]), ui_font(13))
+                b.setTextFormat(Qt.TextFormat.PlainText)
+                self.grid.addWidget(a, row, 0, Qt.AlignmentFlag.AlignTop)
+                self.grid.addWidget(b, row, 1)
+                row += 1
+        self.grid.setColumnStretch(1, 1)
+        self._clear(self.copies)
+        for k, c in enumerate(g["copies"]):
+            line = QHBoxLayout()
+            line.setSpacing(8)
+            hd = c["item"] is None
+            what = (f"On the hard disk {c['where']}" + (f" · {c['info'].get('folder')}" if c["info"].get("folder") else "")
+                    if hd else f"In {c['where']}: {os.path.basename(c['source'].rstrip('/'))}")
+            lab = _wrap_label(what, ui_font(13))
+            lab.setTextFormat(Qt.TextFormat.PlainText)
+            lab.setToolTip(c["source"])
+            play = QPushButton("Play")
+            play.setObjectName("primary" if k == 0 else "")
+            play.setFont(ui_font(13, QFont.Weight.DemiBold))
+            play.setCursor(Qt.CursorShape.PointingHandCursor)
+            play.setToolTip("Start this copy" + (": the hard disk starts straight into the game" if hd else ""))
+            play.clicked.connect(lambda _=False, c=c: on_play(c))
+            show = QPushButton("Show")
+            show.setFont(ui_font(13))
+            show.setCursor(Qt.CursorShape.PointingHandCursor)
+            show.setToolTip("Show it in the list of items")
+            show.clicked.connect(lambda _=False, c=c: on_show(c))
+            line.addWidget(lab, 1)
+            line.addWidget(play)
+            line.addWidget(show)
+            self.copies.addLayout(line)
+
+    def set_picture(self, path):
+        self.picture.setVisible(bool(path))
+        if path:
+            self.picture.set_picture(path)
+
+
+class ShotReader(QThread):
+    """Reads hard disk menus' screenshots for the Games list in the background (library.shots)."""
+    got = Signal(str, str, object)
+
+    def __init__(self, wanted):
+        super().__init__()
+        self.wanted, self.stopping = wanted, False
+
+    def run(self):
+        library.shots(self.wanted, stop=lambda: self.stopping,
+                      done=lambda s, pic, path: self.got.emit(s, pic, path))
 
 
 def read_file_tree(db, mid):
@@ -2704,6 +2913,21 @@ class DetailsPanel(QFrame):
         scroll.setWidget(page)
         self.stack.addWidget(scroll)
         self.page = scroll
+        # Games › By game: a game, rather than the disk it is on
+        self.game_card = GameCard()
+        gscroll = QScrollArea()
+        gscroll.setObjectName("detailsScroll")
+        gscroll.setWidgetResizable(True)
+        gscroll.setFrameShape(QFrame.Shape.NoFrame)
+        gscroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        gscroll.setWidget(self.game_card)
+        self.stack.addWidget(gscroll)
+        self.game_page = gscroll
+
+    def show_game(self, g, picture, on_play, on_show):
+        """Games › By game: the chosen game, its picture and details, and each copy to play."""
+        self.game_card.show_game(g, picture, on_play, on_show)
+        self.stack.setCurrentWidget(self.game_page)
 
     # -------------------------------------------------------------- filling
     def clear(self):
@@ -6647,17 +6871,21 @@ class MainWindow(QMainWindow):
         self.games_proxy = DiskGamesFilter()
         self.games_proxy.setSourceModel(self.games_model)
         gv = self.games_view = QTreeView()
-        gv.setObjectName("diskGames")
+        gv.setObjectName("gameRows")
         gv.setModel(self.games_proxy)
         gv.setHeaderHidden(True)
         gv.setRootIsDecorated(False)
         gv.setUniformRowHeights(True)
         gv.setFont(ui_font(14))
-        gv.setIconSize(QSize(16, 16))
         gv.setAllColumnsShowFocus(True)
-        gv.header().setStretchLastSection(False)
+        gv.setColumnHidden(1, True)
         gv.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        gv.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        gv.setItemDelegate(GameRowDelegate(self.games_model, gv))
+        gv.setMouseTracking(True)
+        self.shot_reader = None
+        self.games_model.want.connect(lambda: self.shot_timer.start())
+        self.shot_timer = QTimer(self, singleShot=True, interval=60)
+        self.shot_timer.timeout.connect(self._read_shots)
         gv.activated.connect(self._play_any_game)
         gv.clicked.connect(lambda i: i.column() == 0 and on_star(gv, i)
                            and self._star_any_game(i.data(Qt.ItemDataRole.UserRole)))
@@ -7083,6 +7311,7 @@ class MainWindow(QMainWindow):
         self.set_rows, self.member_of, self.disk_no = make_set_items(self.all_items)
         self.fav_games = ags.favourite_games(self.cat)
         self.all_games = None
+        self._build_all_games()               # (quick: the hard disks' lists were read with the items)
 
     def _grouped(self, shown, text):
         """Replace the disks of each multi-disk set with the set's own row (where its first
@@ -7244,7 +7473,8 @@ class MainWindow(QMainWindow):
                 continue
             seen.add(row.id)
             title = name_parts(row.file)[0] if row.members else _title_line(it)
-            entries.append(library.loose_entry(row.id, title, row.path, it.key))
+            entries.append(library.loose_entry(row.id, title, row.path, it.key, line=_type_line(row),
+                                               pic=it.pic or row.pic))
         entries += library.hdf_entries(self.cat, hdfs)
         self.all_games = library.merge(entries)
 
@@ -7280,11 +7510,30 @@ class MainWindow(QMainWindow):
         if c["item"] is None:
             self.details.show_game_picture(c, at_top=True)
 
+    def _read_shots(self):
+        """Read the screenshots the Games list is waiting for, a batch at a time, in the background."""
+        if self.shot_reader is not None and self.shot_reader.isRunning():
+            self.shot_timer.start(200)
+            return
+        wanted, self.games_model.queue = self.games_model.queue, []
+        if not wanted:
+            return
+        self.shot_reader = ShotReader(wanted)
+        self.shot_reader.got.connect(self._shot_read)
+        self.shot_reader.finished.connect(lambda: self.games_model.queue and self.shot_timer.start())
+        self.shot_reader.start()
+
+    def _shot_read(self, source, picture, path):
+        self.games_model.shot_read(source, picture, path)
+        g = self.details.game_card.game
+        if path and g is not None and g.get("shot") and (g["shot"]["source"], g["shot"]["picture"]) == (source, picture):
+            self.details.game_card.set_picture(path)
+
     def _any_game_changed(self, current, _previous=None):
         g = current.data(Qt.ItemDataRole.UserRole) if current.isValid() else None
         if g is None:
             return
-        self._show_copy(g["copies"][0])
+        self.details.show_game(g, self.games_model.picture(g), self._play_copy, self._show_copy_in_list)
         self.play_top.setText("Play")
         self.play_top.setEnabled(True)
         self.play_top.setToolTip("Start this game from " + g["copies"][0]["where"])
@@ -7648,7 +7897,9 @@ class MainWindow(QMainWindow):
         """The toolbar's Play: on when what is selected can be played, and says what it plays."""
         ids = set(self.selected_ids())
         chosen = [it for it in self.model.items if it.id in ids]
-        if not chosen:
+        if self.stack.currentWidget() is self.games_view:          # Games › By game
+            on, text = self.games_view.currentIndex().isValid(), "Play"
+        elif not chosen:
             on, text = False, "Play"
         elif all(it.type == "Module" for it in chosen):
             on, text = True, "Play tune" if len(chosen) == 1 else f"Play {len(chosen)} tunes"
@@ -7792,6 +8043,8 @@ class MainWindow(QMainWindow):
         self.more_menu.exec(self.more_btn.mapToGlobal(QPoint(0, self.more_btn.height() + 2)))
 
     def set_filter(self, key):
+        if key == "games" and self.filter != "games":
+            self.view_games.setChecked(True)      # the Games chip opens the list of every game
         self.filter = key
         self.chips[key][0].setChecked(True)
         self.run_search()
@@ -7811,6 +8064,10 @@ class MainWindow(QMainWindow):
                 if key == "favs":                 # and the starred games on hard disks
                     words = search_words(self.search.edit.text().strip())
                     n += sum(1 for g in self.fav_games if not words or matches(words, g["title"], g["name"]))
+                if key == "games" and self.all_games is not None:     # every game, inside hard disks too
+                    words = search_words(self.search.edit.text().strip())
+                    n = sum(1 for g in self.all_games
+                            if not words or matches(words, g["title"], " ".join(g["places"])))
                 b.setText(f"{label}  {n:,}")
             if key in self.more_keys:
                 self.more_actions[key].setText(f"{label.strip()}  {n:,}")
@@ -9317,9 +9574,9 @@ class MainWindow(QMainWindow):
         if games_filter:
             if self.all_games is None:
                 self._build_all_games()
-            self.view_games.setText(f"Games  {len(self.all_games):,}")
-            self.view_items.setText(f"Items  {len(shown):,}")
-            self.view_items.setToolTip("The disks, sets and archives that are games, a hard disk as one item")
+            self.view_games.setText(f"By game  {len(self.all_games):,}")
+            self.view_items.setText(f"By disk  {len(shown):,}")
+            self.view_items.setToolTip("The disks, sets and archives that are games: a hard disk is one row")
             self.view_games.setToolTip("Every game you have, one row each, including those inside "
                                        "hard disk images (AGS, AmigaVision), with where its copies are")
         else:

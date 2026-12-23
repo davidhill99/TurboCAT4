@@ -2,9 +2,13 @@
 each game inside a hard disk image (AGS2 and AmigaVision menus, and WHDLoad folders no menu lists).
 The same game in several places is one entry, which lists its copies (the Games view of the list).
 """
+import hashlib
 import os
 
-from . import ags, pictures
+from . import ags, amigaimg, paths, pictures
+
+SHOT_DIR = os.path.join(paths.cache_dir(), "game pictures")   # hard disk menus' screenshots, as PNG
+_WHD = {}                         # media id -> its WHDLoad folders no menu lists (counts fills it)
 
 HIDDEN_KINDS = {"Module"}          # music modules are in the Tunes list, not here
 
@@ -32,7 +36,8 @@ def hdf_entries(cat, hdfs):
     out = []
     for mid, source in hdfs:
         games = cat.disk_games(mid) or []
-        games = games + ags.whd_folders(cat, mid, games)
+        whd = _WHD.get(mid)
+        games = games + (whd if whd is not None else ags.whd_folders(cat, mid, games))
         for g in games:
             if g["kind"] in HIDDEN_KINDS:
                 continue
@@ -40,12 +45,12 @@ def hdf_entries(cat, hdfs):
     return out
 
 
-def loose_entry(item_id, title, path, key=""):
+def loose_entry(item_id, title, path, key="", line="", pic=""):
     """A game that is an item of its own in the list (a disk, a set, a WHDLoad archive). key: the
-    item's favourites key."""
+    item's favourites key; line: what the list says under its name; pic: its picture file."""
     return {"title": title, "kind": "Game", "name": "", "quiet": False, "entry": "", "picture": "",
             "info": {}, "mid": item_id, "source": path, "where": place(path), "item": item_id,
-            "item_key": key}
+            "item_key": key, "line": line, "pic": pic}
 
 
 def merge(entries):
@@ -63,6 +68,10 @@ def merge(entries):
         best["title"] = next((c["title"] for c in copies if c["item"] is None), best["title"])
         best["copies"] = copies
         best["places"] = list(dict.fromkeys(c["where"] for c in copies))
+        # its picture: the menu's own screenshot, else a loose copy's picture
+        best["shot"] = next((c for c in copies if c["item"] is None and c["picture"]), None)
+        best["pic"] = next((c["pic"] for c in copies if c.get("pic")), "")
+        best["line"] = next((c["line"] for c in copies if c.get("line")), "")
         out.append(best)
     out.sort(key=lambda g: (pictures.normal(g["title"]), g["title"].lower()))
     return out
@@ -82,7 +91,57 @@ def counts(cat, hdf_ids):
         "SELECT media_id, COUNT(*) FROM disk_games WHERE kind NOT IN ('Module') GROUP BY media_id")}
     out = {}
     for mid in hdf_ids:
-        n = menu.get(mid, 0) + len(ags.whd_folders(cat, mid, cat.disk_games(mid) or []))
+        _WHD[mid] = ags.whd_folders(cat, mid, cat.disk_games(mid) or [])
+        n = menu.get(mid, 0) + len(_WHD[mid])
         if n:
             out[mid] = n
     return out
+
+
+def facts(g):
+    """What the list says under a game's name: year, maker, players, what it needs. A loose copy
+    with no menu entry says what the main list says of it (type, year, publisher)."""
+    i = g.get("info") or {}
+    kind = {"Demo": "Demo", "DiskMag": "Disk magazine", "MusicDisk": "Music disk",
+            "WHDLoad": "WHDLoad"}.get(g["kind"], "")
+    bits = [i.get("released", "")[:4], i.get("developer") or i.get("publisher") or i.get("group", ""),
+            i.get("players", "") and f"{i['players']} player" + ("" if i["players"] == "1" else "s"),
+            i.get("hardware", ""), kind]
+    bits = [b for b in bits if b]
+    return " · ".join(bits) if bits and i else (g.get("line") or " · ".join(bits))
+
+
+def shot_path(source, picture):
+    """Where a hard disk menu's screenshot is kept once read (shots)."""
+    key = hashlib.sha1(f"{os.path.basename(source)}|{picture}".encode()).hexdigest()[:20]
+    return os.path.join(SHOT_DIR, key + ".png")
+
+
+def shots(wanted, stop=None, done=None):
+    """Read screenshots from hard disk menus: wanted is [(source, picture)]. Each image is opened
+    once for all its pictures. done(source, picture, path or None) after each one."""
+    by_source = {}
+    for source, picture in wanted:
+        by_source.setdefault(source, []).append(picture)
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    for source, pics in by_source.items():
+        try:
+            with ags.open_image(source) as read:
+                for picture in pics:
+                    if stop and stop():
+                        return
+                    path = shot_path(source, picture)
+                    try:
+                        if not os.path.exists(path):
+                            img = amigaimg.square_pixels(*amigaimg.decode_iff(read(picture)))
+                            with open(path + ".part", "wb") as f:
+                                f.write(amigaimg.write_png(img))
+                            os.replace(path + ".part", path)
+                    except Exception:
+                        path = None
+                    if done:
+                        done(source, picture, path)
+        except Exception:
+            for picture in pics:
+                if done:
+                    done(source, picture, None)

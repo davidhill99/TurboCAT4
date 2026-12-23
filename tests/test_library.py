@@ -57,6 +57,30 @@ class LibraryTest(unittest.TestCase):
     def test_counts_of_games_per_hard_disk(self):
         self.assertEqual(library.counts(self.cat, [self.ags, self.vision, 99]), {self.ags: 3, self.vision: 1})
 
+    def test_what_the_row_says_under_the_name(self):
+        g = {"kind": "Game", "info": {"released": "1992-05", "developer": "Art & Magic", "players": "2",
+                                      "hardware": "OCS"}, "line": ""}
+        self.assertEqual(library.facts(g), "1992 · Art & Magic · 2 players · OCS")
+        loose = {"kind": "Game", "info": {}, "line": "Set of 4 disks · 1993 · Team 17"}
+        self.assertEqual(library.facts(loose), "Set of 4 disks · 1993 · Team 17")
+
+    def test_menu_screenshots_are_read_once_and_kept(self):
+        from pfs3image import build
+        from test_hdf_music_favs import tree
+        hdf = os.path.join(self.tmp.name, "AGS_Drive.hdf")
+        with open(hdf, "wb") as f:
+            f.write(build(tree(), volume="AGS"))
+        old, library.SHOT_DIR = library.SHOT_DIR, os.path.join(self.tmp.name, "shots")
+        try:
+            pic = "AGS2/[ All Games - By Title ].ags/A.ags/Agony.iff"      # (a bare partition: no drive)
+            got = []
+            library.shots([(hdf, pic), (hdf, "nothing.iff")], done=lambda *a: got.append(a))
+            self.assertTrue(os.path.exists(got[0][2]))
+            self.assertEqual(got[0][2], library.shot_path(hdf, pic))
+            self.assertIsNone(got[1][2])
+        finally:
+            library.SHOT_DIR = old
+
 
 if __name__ == "__main__":
     unittest.main()
