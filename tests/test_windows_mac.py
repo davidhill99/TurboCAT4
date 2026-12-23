@@ -76,7 +76,9 @@ class FindEmulatorsTest(unittest.TestCase):
         with as_system("linux"), mock.patch.object(emulator.os.path, "expanduser",
                                                    side_effect=lambda p: p.replace("~", self.tmp.name)), \
                 mock.patch.object(emulator.shutil, "which", return_value=None):
-            return emulator.find_emulators()
+            found = emulator.find_emulators()
+        # (pretending to be Linux on Windows mixes "/" and "\\" in the path: compare them as paths)
+        return {k: [os.path.normpath(p) for p in v] for k, v in found.items()}
 
     def runnable(self, *parts):
         p = self.make(*parts)
@@ -86,13 +88,13 @@ class FindEmulatorsTest(unittest.TestCase):
     def test_linux_finds_a_winuae_appimage_in_an_appimages_folder(self):
         app = self.runnable("Documents", "APPIMAGES", "WinUAE-6.1.0-2-x86_64.AppImage")
         self.make("Documents", "APPIMAGES", "Joplin-3.5.12.AppImage")
-        self.assertEqual(self.linux_find(), {"winuae": [app]})
+        self.assertEqual(self.linux_find(), {"winuae": [os.path.normpath(app)]})
 
     def test_linux_takes_the_newest_winuae_appimage(self):
         old = self.runnable("Applications", "WinUAE-6.1.0-beta10-x86_64.AppImage")
         new = self.runnable("Downloads", "WinUAE-6.1.0-2-x86_64.AppImage")
         os.utime(old, (1000, 1000))
-        self.assertEqual(self.linux_find(), {"winuae": [new]})
+        self.assertEqual(self.linux_find(), {"winuae": [os.path.normpath(new)]})
 
     @unittest.skipIf(sys.platform == "win32", "Windows has no 'runnable' bit")
     def test_linux_skips_an_appimage_that_cant_run_yet(self):

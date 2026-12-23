@@ -26,7 +26,9 @@ class BusyCatalogueTest(unittest.TestCase):
             other.close()
             self.assertTrue(cat.flush_meta())
             cat.db.close()
-            self.assertEqual(Catalogue(path).get_meta("column_widths3"), [1, 2, 3, 4])
+            again = Catalogue(path)
+            self.assertEqual(again.get_meta("column_widths3"), [1, 2, 3, 4])
+            again.db.close()                              # (Windows can't delete an open file)
 
 
 if __name__ == "__main__":
