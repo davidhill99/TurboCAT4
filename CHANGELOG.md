@@ -7,6 +7,7 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+- **Name your own disks.** Disk › Name this disk… (F2, or right-click) gives a disk no list knows a name of your own: name, and optionally year, who made it and which disk of a set. It shows in the list, in searches and in TurboView, and stays with the disk by its contents if the file moves or is rescanned. Tick "Rename the file too" and Disk1.adf becomes "My Demos (1992)(David Hill).adf" (logged in renames.csv, like the other renames). Remove my name puts it back.
 - **More room for the list.** The search box is now a normal-height field in the header, beside the buttons, and the results line (count, Group sets, the view switches) sits on the same row as the filter chips: the list starts about 130 px higher. In a window narrower than about 1,180 px the search box has its own row under the header.
 - **A–Z beside the Games list.** A # A–Z strip down the side of Games › By game: click a letter, or drag up and down it, to jump to the first title under it (# is 0–9); letters with no titles are greyed and follow the search. Typing a title's first letters while the list has focus jumps too.
 - **FS-UAE left out where it can't work.** A hard disk set up for WinUAE with an RTG graphics card (AGS) no longer offers FS-UAE in Play, and says why: it stopped at a 1> prompt ("uae-configuration failed"). It starts in WinUAE or Amiberry.

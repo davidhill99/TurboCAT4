@@ -132,7 +132,9 @@ def export(cat, items, folder):
         for path, vol in roots:
             cat_f.write(f"ROOT\t{_txt(path)}\t{vol}\n")
         for it in items:
-            cat_f.write("\t".join(["I", str(it.number), flags(it), _txt(it.type), _txt(it.title),
+            # a disk you named (Disk › Name this disk…) goes by that name on the Amiga too
+            title = it.tosec_name if getattr(it, "identified_by", "") == "named by you" else it.title
+            cat_f.write("\t".join(["I", str(it.number), flags(it), _txt(it.type), _txt(title),
                                    _txt(it.file), _txt(it.path), _txt(disk_path(it))]) + "\n")
     # Every file, grouped by item, with an index so the Amiga can jump straight to a disk.
     top = cat.top_ids()

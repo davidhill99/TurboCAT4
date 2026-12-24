@@ -35,7 +35,7 @@ from . import APP_NAME, CONTACT, DONATE, LICENCE, VERSION
 from . import ags, amigaimg, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, replace, stats
 from .bootblock import best_title
 from .catalogue import Catalogue, matches, search_words
-from . import library, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
+from . import library, ownnames, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
 from .scanner import BIG_ARCHIVE, recheck, rescan_all, scan
 from .jobs import InfoWorker, OnlineAgainWorker, PictureWorker, TurboViewWorker
 
@@ -290,6 +290,11 @@ def load_items(cat, progress=None):
         inside.setdefault(top.get(r["id"]), []).append(r)
     step("identify")
     known = identify.identify({m["id"]: [m] + inside.get(m["id"], []) for m in rows}, lists)
+    own = ownnames.load(cat)                 # names given to your own disks (Disk › Name this disk…)
+    for m in rows:
+        name = own.get(pictures.item_key(m))
+        if name:
+            known[m["id"]] = (name, "named by you", "Own")
     not_games = ("Applications", "Compilations - Applications", "Coverdisks", "Demos", "Diskmags",
                  "Docs", "Drivers", "Educational", "Firmware", "Kickstart", "Operating Systems",
                  "Packmags", "Book")
@@ -3528,7 +3533,15 @@ class DetailsPanel(QFrame):
             self._add_note(Note("neutral", "game", f"<b>Game</b> — {_esc(item.game)}"))
         if item.cover is not None and not item.members:
             self._cover_note(item, m)
-        if item.tosec_name and not item.members and not (item.cover and item.cover.how == "checksum"):
+        if item.tosec_name and item.identified_by == "named by you" and not item.members:
+            self._add_note(Note(
+                "accent", "ok",
+                f"<b>Named by you</b>: {_esc(item.tosec_name)}."
+                + ("" if not _renamed(item) else f" The file is still called {_esc(item.file)}.")
+                + " Disk › Name this disk… (F2) changes the name.",
+                tip="A name you gave this disk. It stays with the disk by its contents, even if the "
+                    "file moves or is rescanned."))
+        elif item.tosec_name and not item.members and not (item.cover and item.cover.how == "checksum"):
             same = not _renamed(item)
             self._add_note(Note(
                 "accent", "ok",
@@ -5928,39 +5941,179 @@ class RenameDialog(QDialog):
 
     def apply(self, cat):
         """Rename the ticked files and update the catalogue. Returns (renamed, failed)."""
-        import csv
-        done = failed = 0
-        moved = {}
-        for i, (it, old, new) in enumerate(self.plan):
-            if self.tree.topLevelItem(i).checkState(0) != Qt.CheckState.Checked:
-                continue
-            if os.path.exists(new):
-                failed += 1
-                continue
-            try:
-                os.rename(old, new)
-            except OSError:
-                failed += 1
-                continue
-            cat.db.execute("UPDATE media SET source=? WHERE source=?", (new, old))
-            moved[old] = new
-            done += 1
-        cat.db.commit()
-        # Choices remembered by path (which copy or version to show) follow the files.
-        for key in (dupes.CHOICES, vers.CHOICES):
-            c = cat.get_meta(key, {}) or {}
-            if any(p in moved for p in c.values()):
-                cat.set_meta(key, {k: moved.get(p, p) for k, p in c.items()})
-        if moved:
-            os.makedirs(os.path.dirname(self.LOG), exist_ok=True)
-            new_log = not os.path.exists(self.LOG)
-            with open(self.LOG, "a", newline="", encoding="utf-8") as f:
-                w = csv.writer(f)
-                if new_log:
-                    w.writerow(["When", "Old name", "New name"])
-                for old, new in moved.items():
-                    w.writerow([time.strftime("%Y-%m-%d %H:%M"), old, new])
-        return done, failed
+        return rename_files(cat, [(old, new) for i, (it, old, new) in enumerate(self.plan)
+                                  if self.tree.topLevelItem(i).checkState(0) == Qt.CheckState.Checked])
+
+
+def rename_files(cat, moves):
+    """Rename files [(old path, new path)], keep the catalogue in step and log each rename in
+    renames.csv. A file whose new name is taken is left as it is. Returns (renamed, failed)."""
+    import csv
+    done = failed = 0
+    moved = {}
+    for old, new in moves:
+        if os.path.exists(new) and not identify._same_file(old, new):
+            failed += 1
+            continue
+        try:
+            os.rename(old, new)
+        except OSError:
+            failed += 1
+            continue
+        cat.db.execute("UPDATE media SET source=? WHERE source=?", (new, old))
+        moved[old] = new
+        done += 1
+    cat.db.commit()
+    # Choices remembered by path (which copy or version to show) follow the files.
+    for key in (dupes.CHOICES, vers.CHOICES):
+        c = cat.get_meta(key, {}) or {}
+        if any(p in moved for p in c.values()):
+            cat.set_meta(key, {k: moved.get(p, p) for k, p in c.items()})
+    if moved:
+        log = RenameDialog.LOG
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        new_log = not os.path.exists(log)
+        with open(log, "a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            if new_log:
+                w.writerow(["When", "Old name", "New name"])
+            for old, new in moved.items():
+                w.writerow([time.strftime("%Y-%m-%d %H:%M"), old, new])
+    return done, failed
+
+
+class NameDialog(QDialog):
+    """Disk › Name this disk…: give one of your own disks a name, and its file too if you like."""
+
+    def __init__(self, parent, item):
+        super().__init__(parent)
+        self.item = item
+        self.setObjectName("dialog")
+        self.setWindowTitle("Name this disk")
+        self.setMinimumWidth(560)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(24, 22, 24, 20)
+        v.setSpacing(12)
+        head = QLabel("Name this disk")
+        head.setFont(ui_font(18, QFont.Weight.Bold))
+        v.addWidget(head)
+        tosec = item.tosec_name if item.tosec_name and item.identified_by != "named by you" else ""
+        intro = ("For your own disks, which no list knows: the name shows in the list, in searches "
+                 "and in TurboView, and stays with the disk by its contents if the file moves.")
+        if tosec:
+            intro += f" TOSEC calls this disk {tosec}; your name will be shown instead."
+        lab = _wrap_label(intro, ui_font(13), "muted")
+        lab.setTextFormat(Qt.TextFormat.PlainText)
+        v.addWidget(lab)
+        title, year, by, disk = ownnames.split(item.tosec_name if item.identified_by == "named by you" else "")
+        if not title:
+            title = item.title if item.title and item.title not in ("Non-DOS data disk", "Empty") \
+                and not item.title.lower().startswith(("non-dos", "ndos")) else name_parts(item.file)[0]
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        self.title_box = QLineEdit(title)
+        self.title_box.setPlaceholderText("e.g. My Deluxe Paint pictures")
+        self.year_box = QLineEdit(year)
+        self.year_box.setPlaceholderText("e.g. 1992 (optional)")
+        self.year_box.setMaximumWidth(160)
+        self.by_box = QLineEdit(by)
+        self.by_box.setPlaceholderText("who made it, e.g. your name (optional)")
+        self.disk_box = QLineEdit(disk)
+        self.disk_box.setPlaceholderText("e.g. Disk 1 of 3 (optional)")
+        self.disk_box.setMaximumWidth(220)
+        for row, (label, box) in enumerate((("Name", self.title_box), ("Year", self.year_box),
+                                             ("By", self.by_box), ("Disk", self.disk_box))):
+            a = QLabel(label)
+            a.setFont(ui_font(13, QFont.Weight.DemiBold))
+            box.setFont(ui_font(13))
+            box.textChanged.connect(self._preview)
+            grid.addWidget(a, row, 0)
+            grid.addWidget(box, row, 1)
+        v.addLayout(grid)
+        self.rename_box = QCheckBox("Rename the file too")
+        self.rename_box.setFont(ui_font(13, QFont.Weight.DemiBold))
+        can = item.type != "Folder" and os.path.isfile(item.path)
+        self.rename_box.setChecked(bool(can))
+        self.rename_box.setEnabled(bool(can))
+        self.rename_box.toggled.connect(self._preview)
+        v.addWidget(self.rename_box)
+        self.preview = _wrap_label("", ui_font(12), "muted")
+        self.preview.setTextFormat(Qt.TextFormat.PlainText)
+        v.addWidget(self.preview)
+        buttons = QHBoxLayout()
+        self.forget_btn = QPushButton("Remove my name")
+        self.forget_btn.setVisible(item.identified_by == "named by you")
+        self.forget_btn.setToolTip("Show the disk under its file name again (the file isn't renamed back)")
+        self.forget_btn.clicked.connect(self._forget)
+        buttons.addWidget(self.forget_btn)
+        buttons.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        self.ok = QPushButton("Save name")
+        self.ok.setObjectName("primary")
+        self.ok.setDefault(True)
+        self.ok.clicked.connect(self.accept)
+        for b in (self.forget_btn, cancel, self.ok):
+            b.setFont(ui_font(13, QFont.Weight.DemiBold))
+        buttons.addWidget(cancel)
+        buttons.addWidget(self.ok)
+        v.addLayout(buttons)
+        self.forget = False
+        self._preview()
+        self.title_box.setFocus()
+        self.title_box.selectAll()
+
+    def name(self):
+        return ownnames.full_name(self.title_box.text(), self.year_box.text(), self.by_box.text(),
+                                  self.disk_box.text())
+
+    def target(self):
+        """The file's new path, if it is to be renamed and the name changes it."""
+        name = self.name()
+        if not (name and self.rename_box.isChecked() and self.rename_box.isEnabled()):
+            return None
+        new = ownnames.new_path(self.item.path, name)
+        return new if new != self.item.path else None
+
+    def _preview(self, *_):
+        name = self.name()
+        self.ok.setEnabled(bool(name))
+        if not name:
+            self.preview.setText("Type a name.")
+            return
+        lines = [f"Shown as: {name_parts(name)[0]}" + (" · " + " · ".join(name_parts(name)[1])
+                                                        if name_parts(name)[1] else "")]
+        new = self.target()
+        if new:
+            taken = os.path.exists(new) and not identify._same_file(new, self.item.path)
+            lines.append(f"File: {os.path.basename(self.item.path)}  →  {os.path.basename(new)}"
+                         + ("  (that name is taken in this folder, so the file keeps its name)" if taken else ""))
+        elif self.rename_box.isEnabled() and not self.rename_box.isChecked():
+            lines.append(f"The file keeps its name: {os.path.basename(self.item.path)}")
+        elif not self.rename_box.isEnabled():
+            lines.append("The name is kept in TurboCAT's catalogue only (this isn't a file of its own).")
+        self.preview.setText("\n".join(lines))
+
+    def _forget(self):
+        self.forget = True
+        self.accept()
+
+    def apply(self, cat):
+        """Keep the name (by the disk's contents) and rename the file if asked. Returns a line for
+        the window to show."""
+        if self.forget:
+            ownnames.set_name(cat, self.item.key, "")
+            return f"{self.item.file} shows under its file name again"
+        name = self.name()
+        ownnames.set_name(cat, self.item.key, name)
+        new = self.target()
+        if new:
+            done, failed = rename_files(cat, [(self.item.path, new)])
+            if done:
+                return f"Named {name} · file renamed to {os.path.basename(new)}"
+            return f"Named {name} · the file couldn't be renamed (that name is taken, or the folder is read-only)"
+        return f"Named {name}"
 
 
 class FeedbackDialog(QDialog):
@@ -7303,6 +7456,9 @@ class MainWindow(QMainWindow):
         self.act_folder = add(m, "Show in &folder", self.show_selected_in_folder, "Ctrl+Shift+O",
                               "Open the folder holding the selected item")
         self.act_recheck = add(m, "&Recheck", lambda: self.recheck_items(), "Shift+F5", RECHECK_TIP)
+        self.act_name = add(m, "&Name this disk…", self.name_disk, "F2",
+                            "Give one of your own disks a name (and its file too, if you like): it "
+                            "shows in the list, in searches and in TurboView")
         self.act_repair = add(m, "Make re&paired copy…", lambda: self.make_repaired_copy(), None,
                               "Rebuild the selected damaged disk as a new image, putting back its damaged "
                               "files from copies on your other disks (asks first; the original isn't changed)")
@@ -7365,12 +7521,29 @@ class MainWindow(QMainWindow):
         if not self.table.selectionModel().isRowSelected(index.row(), QModelIndex()):
             self.table.selectRow(index.row())
         menu = QMenu(self)
-        for a in (self.act_play, self.act_recheck, self.act_folder, None, self.act_gotek, self.act_fav):
+        for a in (self.act_play, self.act_recheck, self.act_folder, None, self.act_gotek, self.act_fav,
+                  self.act_name):
             if a is None:
                 menu.addSeparator()
             else:
                 menu.addAction(a)
         menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def name_disk(self):
+        """Disk › Name this disk… (F2): a name for one of your own disks."""
+        ids = set(self.selected_ids())
+        chosen = [it for it in self.model.items if it.id in ids]
+        if len(chosen) != 1 or chosen[0].members:
+            QMessageBox.information(self, "Name this disk", "Choose one disk to name. For a set, "
+                                    "name each of its disks (Disk 1 of 3, and so on).")
+            return
+        dlg = NameDialog(self, chosen[0])
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        msg = dlg.apply(self.cat)
+        self.current_id = chosen[0].id
+        self.reload()
+        self.result_label.setText(msg)
 
     def show_selected_in_folder(self):
         ids = self.selected_ids()
@@ -7399,6 +7572,7 @@ class MainWindow(QMainWindow):
             self.act_gotek.setText(f"Copy {n:,} to &Gotek stick…" if n > 1 else "Copy to &Gotek stick…")
             for a in (self.act_play, self.act_gotek, self.act_folder, self.act_recheck):
                 a.setEnabled(bool(ids))
+            self.act_name.setEnabled(len(chosen) == 1 and not chosen[0].members)
             self.act_repair.setEnabled(any(it.status == "error" and not it.repaired for it in chosen))
             self.act_recheck.setText(f"&Recheck {n:,} items" if n > 1 else "&Recheck")
             self.act_fav.setText("Remove from &favourites" if chosen and all(c.favourite for c in chosen)
