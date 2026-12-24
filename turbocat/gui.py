@@ -1067,24 +1067,27 @@ class SearchBox(QFrame):
         super().__init__(parent)
         self.setObjectName("searchBox")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 0, 14, 0)
-        lay.setSpacing(12)
+        lay.setContentsMargins(10, 0, 10, 0)
+        lay.setSpacing(8)
         ico = QLabel()
-        ico.setPixmap(icon("search", 32))
-        ico.setFixedSize(32, 32)
+        ico.setPixmap(icon("search", 20))
+        ico.setFixedSize(20, 20)
         self.edit = QLineEdit()
         self.edit.setObjectName("searchEdit")
-        self.edit.setPlaceholderText("Search files, disk names, WHDLoad games, text found on disks, or a #number…")
+        self.edit.setPlaceholderText("Search games, files, disk names, text on disks, or a #number…")
+        self.edit.setToolTip("Search file names, disk names, WHDLoad games, text found on disks, "
+                             "or type a #number")
         self.edit.setClearButtonEnabled(True)
         self.edit.setAccessibleName("Search the catalogue")
-        self.edit.setFont(ui_font(16))
+        self.edit.setFont(ui_font(14))
         hint = QLabel("Ctrl F")
         hint.setObjectName("keyHint")
-        hint.setFont(data_font(12))
+        hint.setFont(data_font(11))
         lay.addWidget(ico)
         lay.addWidget(self.edit, 1)
         lay.addWidget(hint, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.setMinimumHeight(52)
+        self.setFixedHeight(38)
+        self.setMinimumWidth(120)          # (narrow windows give it a row of its own instead)
 
 
 # ---------------------------------------------------------------- details panel
@@ -6596,15 +6599,15 @@ class MainWindow(QMainWindow):
         head = QFrame()
         head.setObjectName("header")
         hl = QHBoxLayout(head)
-        hl.setContentsMargins(24, 18, 24, 18)
+        hl.setContentsMargins(20, 10, 20, 10)
         hl.setSpacing(12)
         mark = QLabel()
-        mark.setPixmap(logo(48))
-        mark.setFixedSize(48, 48)
+        mark.setPixmap(logo(40))
+        mark.setFixedSize(40, 40)
         words = QVBoxLayout()
-        words.setSpacing(2)
+        words.setSpacing(0)
         name = QLabel(f"TurboCAT <span style='color:{C['accent'].name()}'>4</span>")
-        name.setFont(ui_font(26, QFont.Weight.Bold))
+        name.setFont(ui_font(22, QFont.Weight.Bold))
         name.setTextFormat(Qt.TextFormat.RichText)
         self.counts = QLabel()
         self.counts.setObjectName("muted")
@@ -6613,7 +6616,12 @@ class MainWindow(QMainWindow):
         words.addWidget(with_mark(self.counts))
         hl.addWidget(mark)
         hl.addLayout(words)
-        hl.addStretch(1)
+        hl.addSpacing(12)
+        self.search = SearchBox()
+        self.head_row = hl
+        hl.addWidget(self.search, 1)                # (its own row in a narrow window: _place_search)
+        self._search_at = hl.indexOf(self.search)
+        hl.addSpacing(4)
         # The toolbar: what you do most. Play first; scanning in one menu; the rest is in the menus.
         self.play_top = KeyButton("Play", "Ctrl+P")
         self.play_top.setObjectName("primary")
@@ -6653,13 +6661,12 @@ class MainWindow(QMainWindow):
         # Search
         sw = QWidget()
         sl = QVBoxLayout(sw)
-        sl.setContentsMargins(24, 18, 24, 8)
-        sl.setSpacing(10)
-        self.search = SearchBox()
+        sl.setContentsMargins(20, 10, 20, 6)
+        sl.setSpacing(8)
+        self.search_rows = sl
         self.result_label = QLabel()
         self.result_label.setObjectName("muted")
-        self.result_label.setFont(ui_font(13))
-        sl.addWidget(self.search)
+        self.result_label.setFont(ui_font(12))
         self.filter = "all"
         self.chips = {}
         self.chip_group = QButtonGroup(self)
@@ -6682,6 +6689,8 @@ class MainWindow(QMainWindow):
             head.setContentsMargins(0, 9, 0, 0)
             chips = FlowLayout(spacing=8)          # wraps onto another line in a narrow window
             row.addLayout(chips, 1)
+            if not self.chip_rows:
+                self.show_row = row                # the results line joins this row, at its right
             self.chip_rows.append((row_w, keys))
             sl.addWidget(row_w)
             for key in keys + more:
@@ -6836,7 +6845,7 @@ class MainWindow(QMainWindow):
         self.all_games = None          # Games › Games: built when first shown (library.py)
         res_row.addWidget(self.fav_tunes_btn)
         res_row.addWidget(self.export_tunes_btn)
-        sl.addLayout(res_row)
+        self.show_row.addLayout(res_row, 1)
         self.tune_view = False
         v.addWidget(sw)
 
@@ -9417,6 +9426,27 @@ class MainWindow(QMainWindow):
                                            ("the repairs", getattr(self, "repairer", None)),
                                            ("the Aminet look-up", getattr(self, "aminet_worker", None)))
                             if t is not None)
+
+    SEARCH_ROW_BELOW = 1180       # narrower than this, the search box has a row of its own
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_search()
+
+    def _place_search(self):
+        """The search box sits in the header beside the buttons; in a narrow window it moves to a
+        row of its own under the header, so neither it nor the buttons are squeezed."""
+        narrow = self.width() < self.SEARCH_ROW_BELOW
+        in_head = self.head_row.indexOf(self.search) >= 0
+        if narrow and in_head:
+            self.head_row.removeWidget(self.search)
+            self.head_row.insertStretch(self._search_at, 1)
+            self.search_rows.insertWidget(0, self.search)
+        elif not narrow and not in_head:
+            self.search_rows.removeWidget(self.search)
+            stretch = self.head_row.itemAt(self._search_at)
+            self.head_row.removeItem(stretch)
+            self.head_row.insertWidget(self._search_at, self.search, 1)
 
     def closeEvent(self, event):
         """Close without freezing: ask background work to stop, show that TurboCAT is closing,
