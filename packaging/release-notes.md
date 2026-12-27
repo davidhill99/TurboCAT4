@@ -1,21 +1,32 @@
-**TurboCAT 4, second public test release**: the 1994–96 Amiga disk cataloguer, back for
+**TurboCAT 4, third test release**: the 1994–96 Amiga disk cataloguer, back for
 Windows, macOS and Linux, with TurboView to search your collection on a real or emulated Amiga.
 
-## New in beta 2
+## New in beta 3
 
-Mostly for big collections (tried on one of 78,000 items):
-- **Find out about your games**: Tools › Find out about games online… matches your disks to
-  Wikidata's list of Amiga games and shows a few lines from Wikipedia, genre, who made it, the year,
-  and links to Hall of Light, Lemon Amiga and MobyGames.
-- **Background work no longer slows the window down**: the picture search and the game look-up run
-  in processes of their own at the lowest priority, and wait while you're using TurboCAT.
-- **Big catalogues**: open almost three times quicker (with a progress page), use far less memory,
-  close quickly, and no longer freeze or stop with an error during a long scan.
-- **TurboView** is brought up to date straight after each scan (it could list only some of the disks).
-- **Pictures found online now show** (in beta 1 they were downloaded but not shown, and the
-  online search started again at every start); *Look online again…* checks just that disk.
-- **Windows**: picking a disk now shows its details (in beta 1 the details panel failed).
-- Smaller fixes: clickable links in the details, the window no longer grows wider than the screen.
+- **Every game in one list**: Games › By game shows each game once, with its picture, year, maker and
+  where your copies are, whether on floppies, in WHDLoad archives or inside a hard disk image. An
+  A–Z strip jumps through the titles.
+- **Add missing ADF(s)…**: for a set with a missing or damaged disk, TurboCAT looks for a good copy in
+  your collection, checks any file you offer it, and says plainly whether it will do.
+- **Hard disk images**: PFS3 disks such as AmigaVision are now read, with their games and music.
+  Play starts the whole disk, or one AmigaVision game straight from the list. AGS set-ups work too.
+- **WinUAE on Linux**: TurboCAT finds the new Linux version of WinUAE and offers it beside Amiberry
+  and FS-UAE.
+- **Name your own disks** (F2): the name shows in the list, in searches and in TurboView, and stays
+  with the disk if you move the file.
+- **Music player**: rewind, fast forward, and add a tune to your favourites while it plays.
+- **More room for the list**, a new app icon, and fixes for freezes on very big disks and for
+  "database is locked" during a scan.
+
+## Also new if you have beta 1
+
+Beta 2 was never published, so its changes are in this release:
+- **Find out about your games**: genre, maker, year and a short description from Wikidata and
+  Wikipedia, with links to Hall of Light, Lemon Amiga and MobyGames.
+- **Big collections** (tried on one of 78,000 items) open almost three times quicker, use far less
+  memory, and no longer freeze during a long scan.
+- **Pictures found online now show**, and TurboView is brought up to date after each scan.
+- **Windows**: picking a disk now shows its details.
 
 Everything that changed: [CHANGELOG.md](https://github.com/davidhill99/TurboCAT4/blob/main/CHANGELOG.md).
 Upgrading from beta 1: just install over it; your catalogue is kept (and backed up first).

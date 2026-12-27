@@ -20,7 +20,9 @@ class OwnNamesTest(unittest.TestCase):
         self.assertEqual(ownnames.split("My Demos (1992)(David Hill)(Disk 1 of 2)"),
                          ("My Demos", "1992", "David Hill", "Disk 1 of 2"))
         self.assertEqual(ownnames.split("Paint (19xx)(Me)"), ("Paint", "", "Me", ""))
-        self.assertEqual(ownnames.new_path("/a/Disk1.adf", "My Demos (1992)(Me)"), "/a/My Demos (1992)(Me).adf")
+        # os.path.join, not "/": Windows joins the folder and the name with a backslash
+        self.assertEqual(ownnames.new_path(os.path.join("a", "Disk1.adf"), "My Demos (1992)(Me)"),
+                         os.path.join("a", "My Demos (1992)(Me).adf"))
 
     def test_naming_a_disk_shows_it_and_renames_the_file(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

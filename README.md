@@ -8,7 +8,7 @@ can search your whole collection on the Amiga itself, real or emulated.**
 TurboCAT is the revival of TurboCAT and TurboCAT-Pro, an Amiga disk cataloguer from 1994–1996 by
 David Hill. Version 4 continues the original numbering.
 
-> **Beta.** This is a public test release (4.0.0-beta.2). Reports of what works and what
+> **Beta.** This is a public test release (4.0.0-beta.3). Reports of what works and what
 > doesn't are very welcome: Help › Report a problem… in TurboCAT, or tcpturbocat@gmail.com.
 
 ## What it does
@@ -76,7 +76,7 @@ zakalwe.fi/~shd/foss/xdms), libopenmpt (BSD, lib.openmpt.org).
 | ADF (DD and HD) | AmigaDOS OFS/FFS disks fully listed; non-DOS game/demo disks identified by bootblock and readable text |
 | DMS | Unpacked with `xdms`; fingerprinted as the disk inside, so a DMS and its ADF count as duplicates |
 | ADZ | Gzipped ADF |
-| HDF | RDB hard drives (all OFS/FFS partitions) and single-partition images. PFS3/SFS partitions are reported but not read yet |
+| HDF | RDB hard drives (all OFS/FFS partitions) and single-partition images. PFS3 partitions (AmigaVision, ClassicWB) are read too, read-only; SFS partitions are reported but not read yet |
 | LHA | Including WHDLoad packs — game name and credits read from the `.slave` |
 | LZX | Contents listed (experimental — not yet tested on a real LZX archive) |
 | ZIP | Including TOSEC packs — the disk inside is read and listed |
@@ -125,7 +125,7 @@ TurboCAT collects nothing about you: no accounts, analytics or tracking, and you
 - **Ideas being considered:** "Music Modules" disks for the Gotek (tunes collected onto ADFs rather
   than a whole disk each); recognising disk sets from TOSEC lists even when renamed; module ratings
   from The Mod Archive
-- **Later:** PFS3/SFS partitions, extended (MFM) ADFs, a virus signature database, a Raspberry Pi
+- **Later:** SFS partitions, extended (MFM) ADFs, a virus signature database, a Raspberry Pi
   package, signed Windows and macOS packages
 
 ## Running from source
