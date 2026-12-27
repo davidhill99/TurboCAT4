@@ -1219,4 +1219,4 @@ def turboview_command(emulator, base, rom, folder, roots, display="window"):
 def launch(cmd):
     """Start the emulator on its own (closing TurboCAT doesn't close it)."""
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, **paths.detached())
+                            stderr=subprocess.DEVNULL, env=paths.outside_env(), **paths.detached())

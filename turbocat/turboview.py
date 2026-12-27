@@ -134,6 +134,9 @@ def export(cat, items, folder):
         for it in items:
             # a disk you named (Disk › Name this disk…) goes by that name on the Amiga too
             title = it.tosec_name if getattr(it, "identified_by", "") == "named by you" else it.title
+            # where the real disk is kept goes after it, so the Amiga shows it and finds it too
+            if getattr(it, "place", ""):
+                title = f"{title or it.file} [{it.place}]"
             cat_f.write("\t".join(["I", str(it.number), flags(it), _txt(it.type), _txt(title),
                                    _txt(it.file), _txt(it.path), _txt(disk_path(it))]) + "\n")
     # Every file, grouped by item, with an index so the Amiga can jump straight to a disk.

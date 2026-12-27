@@ -35,7 +35,7 @@ from . import APP_NAME, CONTACT, DONATE, LICENCE, VERSION
 from . import ags, amigaimg, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, replace, stats
 from .bootblock import best_title
 from .catalogue import Catalogue, matches, search_words
-from . import library, ownnames, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
+from . import library, ownnames, places, reveal, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
 from .scanner import BIG_ARCHIVE, recheck, rescan_all, scan
 from .jobs import InfoWorker, OnlineAgainWorker, PictureWorker, TurboViewWorker
 
@@ -240,6 +240,7 @@ class Item:
     repaired_copy: int = 0      # the id of a repaired copy TurboCAT made of this damaged disk
     about: str = ""             # its Wikidata entry, when the game or utility was found (gameinfo)
     games_inside: int = 0       # a hard disk image: how many games its menu (or WHDLoad folders) offers
+    place: str = ""             # where you keep the real disk ("Box 3, no. 12")
     search_blob: str = field(default="", repr=False)
 
 
@@ -291,6 +292,7 @@ def load_items(cat, progress=None):
     step("identify")
     known = identify.identify({m["id"]: [m] + inside.get(m["id"], []) for m in rows}, lists)
     own = ownnames.load(cat)                 # names given to your own disks (Disk › Name this disk…)
+    kept = places.load(cat)                  # where the real disks are (Disk › Where I keep it…)
     for m in rows:
         name = own.get(pictures.item_key(m))
         if name:
@@ -409,7 +411,7 @@ def load_items(cat, progress=None):
             identified_by=known[m["id"]][1] if m["id"] in known else "",
             name_guess="" if m["id"] in known else identify.guess(m["source"]),
             key=pictures.item_key(m), music=tunes.get(pictures.item_key(m), 0), cover=cover,
-            about=about.get(pictures.item_key(m), ""),
+            about=about.get(pictures.item_key(m), ""), place=kept.get(pictures.item_key(m), ""),
             fixable=tuple(readers.local_fixes(
                 [x for r in [m] + kids for f in ("problems", "warnings") for x in _j(r[f], [])])),
             damage=explain.summary([x for r in [m] + kids for x in _j(r["problems"], [])],
@@ -582,6 +584,7 @@ def make_set_items(items):
             members=tuple(m.id for m in members), set_badge=badge, set_tone=tone,
             set_problem=not ds.complete, dset=ds, cover=cover,
             fixable=tuple(sorted({f for m in members for f in m.fixable})),
+            place=" · ".join(dict.fromkeys(m.place for m in members if m.place)),
             rebuild=_set_rebuild(members))
         rows.append(row)
         for n, m, _ in ds.disks:
@@ -720,7 +723,8 @@ def _title_line(it):
 def _type_line(it):
     """The small line under the name: the type, then year, publisher and tags in plain words."""
     inside = [_n(it.games_inside, "game")] if it.games_inside else []
-    return " · ".join([it.type] + inside + name_parts(_shown_name(it))[1])
+    return " · ".join([it.type] + inside + ([f"Kept: {it.place}"] if it.place else [])
+                      + name_parts(_shown_name(it))[1])
 
 
 def star_rect(r):
@@ -2696,7 +2700,7 @@ class DiskGamesReader(QThread):
 
 class DetailsPanel(QFrame):
     """Everything about the selected item: the right-hand panel of the design."""
-    FACTS = ["Name on the disk", "Status", "Contents", "Filesystem", "Bootblock", "Size", "Scanned"]
+    FACTS = ["Name on the disk", "Where I keep it", "Status", "Contents", "Filesystem", "Bootblock", "Size", "Scanned"]
 
     def __init__(self, cat, on_select_number, on_copy=None, on_online=None, on_play=None,
                  on_start=None):
@@ -2948,7 +2952,7 @@ class DetailsPanel(QFrame):
         self.show_btn = QPushButton("Show in folder")
         self.show_btn.setFont(ui_font(13, QFont.Weight.DemiBold))
         self.show_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.show_btn.setToolTip("Open the folder holding it (Ctrl+Shift+O)")
+        self.show_btn.setToolTip("Open its folder with the file picked out (Ctrl+Shift+O)")
         self.show_btn.clicked.connect(self.show_in_folder)
         buttons.addWidget(self.show_btn)
         self.play_btn = QPushButton("Play in emulator")
@@ -3394,6 +3398,8 @@ class DetailsPanel(QFrame):
         self.fact_cells["Name on the disk"].setToolTip(
             "Text found on the disk, which has no name of its own" if item.from_text else
             "The disk's own name (its volume name), as an Amiga shows it")
+
+        self._set_fact("Where I keep it", item.place)
 
         # Facts
         non_dos = "non-DOS" in str(info.get("format", ""))
@@ -4132,8 +4138,7 @@ class DetailsPanel(QFrame):
     def show_in_folder(self):
         if not self.source:
             return
-        target = self.source if os.path.isdir(self.source) else os.path.dirname(self.source)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(target))
+        show_in_file_manager(self.source)
 
 
 # ---------------------------------------------------------------- scanning
@@ -5982,6 +5987,85 @@ def rename_files(cat, moves):
     return done, failed
 
 
+def show_in_file_manager(path):
+    """The file picked out in its folder; or, where that isn't possible, the folder opened."""
+    if os.path.isfile(path) and reveal.show(path):
+        return
+    QDesktopServices.openUrl(QUrl.fromLocalFile(path if os.path.isdir(path) else os.path.dirname(path)))
+
+
+class PlaceDialog(QDialog):
+    """Disk › Where I keep it…: where the real disk is, for one disk or many at once."""
+
+    def __init__(self, parent, disks, known=()):
+        super().__init__(parent)
+        self.disks = disks
+        self.setObjectName("dialog")
+        self.setWindowTitle("Where I keep it")
+        self.setMinimumWidth(520)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(24, 22, 24, 20)
+        v.setSpacing(12)
+        head = QLabel("Where I keep it")
+        head.setFont(ui_font(18, QFont.Weight.Bold))
+        v.addWidget(head)
+        what = _title_line(disks[0]) if len(disks) == 1 else f"these {len(disks):,} disks"
+        lab = _wrap_label(f"Where do you keep the real disk of {what}?" if len(disks) == 1 else
+                          f"Where do you keep {what}?", ui_font(13, QFont.Weight.DemiBold))
+        lab.setTextFormat(Qt.TextFormat.PlainText)
+        v.addWidget(lab)
+        now = {d.place for d in disks}
+        self.box = QComboBox()
+        self.box.setEditable(True)
+        self.box.setFont(ui_font(13))
+        self.box.addItems(list(known))
+        self.box.setEditText(now.pop() if len(now) == 1 else "")
+        self.box.lineEdit().setPlaceholderText(
+            "They are in different places now: type one for all of them" if now else "e.g. Box 3, no. 12")
+        self.box.editTextChanged.connect(self._changed)
+        v.addWidget(self.box)
+        hint = _wrap_label("It shows in the list and in TurboView, and searching for it finds "
+                           "everything kept there. It stays with the disk if its file moves.",
+                           ui_font(12), "muted")
+        v.addWidget(hint)
+        buttons = QHBoxLayout()
+        self.forget_btn = QPushButton("Remove")
+        self.forget_btn.setToolTip("Forget where it is kept")
+        self.forget_btn.setVisible(any(d.place for d in disks))
+        self.forget_btn.clicked.connect(self._forget)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        self.ok = QPushButton("Save")
+        self.ok.setObjectName("primary")
+        self.ok.setDefault(True)
+        self.ok.clicked.connect(self.accept)
+        for b in (self.forget_btn, cancel, self.ok):
+            b.setFont(ui_font(13, QFont.Weight.DemiBold))
+        buttons.addWidget(self.forget_btn)
+        buttons.addStretch(1)
+        buttons.addWidget(cancel)
+        buttons.addWidget(self.ok)
+        v.addLayout(buttons)
+        self.forget = False
+        self._changed()
+        self.box.setFocus()
+        self.box.lineEdit().selectAll()
+
+    def _changed(self, *_):
+        self.ok.setEnabled(bool(places.tidy(self.box.currentText())))
+
+    def _forget(self):
+        self.forget = True
+        self.accept()
+
+    def apply(self, cat):
+        """Keep the place for every chosen disk. Returns a line for the window to show."""
+        place = "" if self.forget else places.tidy(self.box.currentText())
+        places.set_place(cat, {d.key for d in self.disks}, place)
+        what = _title_line(self.disks[0]) if len(self.disks) == 1 else f"{len(self.disks):,} disks"
+        return f"{what} kept: {place}" if place else f"Forgot where {what} {'is' if len(self.disks) == 1 else 'are'} kept"
+
+
 class NameDialog(QDialog):
     """Disk › Name this disk…: give one of your own disks a name, and its file too if you like."""
 
@@ -7454,11 +7538,14 @@ class MainWindow(QMainWindow):
                            "Star the selected disks, games, utilities or tune; they show under Favourites "
                            "here and in TurboView")
         self.act_folder = add(m, "Show in &folder", self.show_selected_in_folder, "Ctrl+Shift+O",
-                              "Open the folder holding the selected item")
+                              "Open the folder holding the selected item, with its file picked out")
         self.act_recheck = add(m, "&Recheck", lambda: self.recheck_items(), "Shift+F5", RECHECK_TIP)
         self.act_name = add(m, "&Name this disk…", self.name_disk, "F2",
                             "Give one of your own disks a name (and its file too, if you like): it "
                             "shows in the list, in searches and in TurboView")
+        self.act_place = add(m, "Where I &keep it…", self.set_place, "Ctrl+L",
+                             "Note where the real disk is, such as Box 3, no. 12: it shows in the list, "
+                             "in searches and in TurboView")
         self.act_repair = add(m, "Make re&paired copy…", lambda: self.make_repaired_copy(), None,
                               "Rebuild the selected damaged disk as a new image, putting back its damaged "
                               "files from copies on your other disks (asks first; the original isn't changed)")
@@ -7522,7 +7609,7 @@ class MainWindow(QMainWindow):
             self.table.selectRow(index.row())
         menu = QMenu(self)
         for a in (self.act_play, self.act_recheck, self.act_folder, None, self.act_gotek, self.act_fav,
-                  self.act_name):
+                  self.act_name, self.act_place):
             if a is None:
                 menu.addSeparator()
             else:
@@ -7550,8 +7637,23 @@ class MainWindow(QMainWindow):
         m = self.cat.media_by_id(ids[0]) if ids else None
         if m is None:
             return
-        src = m["source"]
-        QDesktopServices.openUrl(QUrl.fromLocalFile(src if os.path.isdir(src) else os.path.dirname(src)))
+        show_in_file_manager(m["source"])
+
+    def set_place(self):
+        """Disk › Where I keep it…: where the real disks are, for the chosen disks or sets."""
+        ids = set(self.selected_ids())
+        rows = [it for it in self.model.items if it.id in ids]
+        by_id = {it.id: it for it in self.all_items}
+        disks = [by_id[i] for it in rows for i in (it.members or (it.id,)) if i in by_id]
+        if not disks:
+            return
+        dlg = PlaceDialog(self, disks, sorted(set(places.load(self.cat).values()), key=str.lower))
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        msg = dlg.apply(self.cat)
+        self.current_id = rows[0].id
+        self.reload()
+        self.result_label.setText(msg)
 
     def export_tune_list(self):
         """File > Export tune list: the Tunes view's list, switching to it if needed."""
@@ -7570,7 +7672,7 @@ class MainWindow(QMainWindow):
             tunes = bool(chosen) and all(it.type == "Module" for it in chosen)
             self.act_play.setText("&Play tune" if tunes else "&Play in emulator")
             self.act_gotek.setText(f"Copy {n:,} to &Gotek stick…" if n > 1 else "Copy to &Gotek stick…")
-            for a in (self.act_play, self.act_gotek, self.act_folder, self.act_recheck):
+            for a in (self.act_play, self.act_gotek, self.act_folder, self.act_recheck, self.act_place):
                 a.setEnabled(bool(ids))
             self.act_name.setEnabled(len(chosen) == 1 and not chosen[0].members)
             self.act_repair.setEnabled(any(it.status == "error" and not it.repaired for it in chosen))
@@ -9720,6 +9822,11 @@ class MainWindow(QMainWindow):
             shown = []
             for it in self.all_items:
                 h = hits.get(it.id)
+                kept = it.place and places.found(text, it.place, it.file, it.title, it.tosec_name)
+                if h is None and kept:
+                    it.found = it.place
+                    shown.append(it)
+                    continue
                 if h is None and number is not None and it.number == number:
                     it.found = f"item #{number:04d}"
                     shown.append(it)
@@ -9730,7 +9837,7 @@ class MainWindow(QMainWindow):
                         it.found = f"identified as {it.tosec_name}"
                         shown.append(it)
                     continue
-                why = list(dict.fromkeys(h["why"]))
+                why = ([it.place] if kept else []) + list(dict.fromkeys(h["why"]))
                 if h["files"]:
                     more = h["files"] - 1
                     why.insert(0, f"file {h['first_file']}"

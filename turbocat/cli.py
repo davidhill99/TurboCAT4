@@ -20,7 +20,7 @@ import os
 import sys
 
 from . import APP_NAME, VERSION
-from . import paths, sets
+from . import paths, pictures, places, sets
 from .bootblock import best_title
 from .catalogue import Catalogue
 from .scanner import rescan_all, scan
@@ -244,7 +244,8 @@ def cmd_export(cat, a):
                             f["date"], f["comment"], f["sha1"]])
         else:
             w.writerow(["Number", "Image file", "Type", "Volume / title", "Status",
-                        "Bootblock", "Files", "Folder"])
+                        "Bootblock", "Files", "Folder", "Where I keep it"])
+            kept = places.load(cat)
             for m in cat.db.execute("SELECT * FROM media WHERE parent_id IS NULL ORDER BY number"):
                 title = m["whd_name"] or m["volume"] or best_title(_j(m["text"], []))[:60]
                 if not title and m["kind"] in ("lha", "lzx", "zip"):
@@ -253,7 +254,7 @@ def cmd_export(cat, a):
                     title = first["path"].split("/")[0] if first else ""
                 w.writerow([m["number"], os.path.basename(m["source"]), m["kind"].upper(), title,
                             m["status"], m["boot_kind"], m["file_count"],
-                            os.path.dirname(m["source"])])
+                            os.path.dirname(m["source"]), kept.get(pictures.item_key(m), "")])
     print(f"Exported to {a.file}")
 
 

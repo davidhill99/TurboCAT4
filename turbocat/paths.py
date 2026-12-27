@@ -57,6 +57,19 @@ def no_window():
     return {"creationflags": 0x08000000} if system() == "windows" else {}       # CREATE_NO_WINDOW
 
 
+def outside_env():
+    """The environment for programs that aren't part of TurboCAT (emulators, the file manager). The
+    Linux package puts its own libraries first in LD_LIBRARY_PATH; another program given that would
+    load TurboCAT's copies instead of the system's, and might not start."""
+    env = dict(os.environ)
+    if getattr(sys, "frozen", False):
+        before = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        env.pop("LD_LIBRARY_PATH", None)
+        if before:
+            env["LD_LIBRARY_PATH"] = before
+    return env
+
+
 def detached():
     """subprocess options for a program that should keep running when TurboCAT closes."""
     if system() == "windows":

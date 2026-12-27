@@ -16,7 +16,8 @@ David Hill. Version 4 continues the original numbering.
 - **Reads everything:** ADF (DD and HD), DMS, ADZ, HDF hard-drive images, LHA (including WHDLoad
   packs), LZX, ZIP (including TOSEC packs) and folders used as emulator hard drives. Archives inside
   archives are opened too.
-- **Finds anything:** every file, disk name and WHDLoad game, instantly.
+- **Finds anything:** every file, disk name and WHDLoad game, instantly. Show in folder picks out the
+  file; Where I keep it notes which box the real floppy is in.
 - **Checks your disks:** damaged disks, suspicious bootblocks (the behaviour of bootblock viruses) and
   duplicates. Duplicates are only hidden, never deleted.
 - **Recognises them:** games, demos, utilities and magazine coverdisks by their checksums (TOSEC

@@ -14,6 +14,9 @@ Windows, macOS and Linux, with TurboView to search your collection on a real or 
   and FS-UAE.
 - **Name your own disks** (F2): the name shows in the list, in searches and in TurboView, and stays
   with the disk if you move the file.
+- **Where I keep it** (Ctrl+L): note where the real floppy is, such as "Box 3, no. 12". Search for the
+  box to see what's in it, on the PC or in TurboView on the Amiga.
+- **Show in folder** now opens the folder with the file picked out.
 - **Music player**: rewind, fast forward, and add a tune to your favourites while it plays.
 - **More room for the list**, a new app icon, and fixes for freezes on very big disks and for
   "database is locked" during a scan.
