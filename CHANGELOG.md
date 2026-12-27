@@ -7,6 +7,10 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+Nothing yet.
+
+## 4.0.0-beta.4 — TurboView opens big lists quickly (27 December 2026)
+
 - **TurboView says what it is doing, and opens big lists much sooner** (TurboView 4.0 alpha 8). With a list of 5,800 disks its window opened empty and stayed that way with no word of why: it read the whole list, 1 KB at a time, to count what it couldn't show. Now it reads 32 KB at a time, stops once the first 300 are in the list, and the line at the bottom says "Reading the list…" or "Searching… 40%", with the busy pointer on Workbench 3. Typing, a click or a key stops a search that is under way, and new words start a new one.
 - **Searching every file name from a hard drive folder** shows how far it has got, can be stopped, and ends once the list is full (it read all 80 MB in silence). Showing a hard disk image's contents no longer counts every one of its files first.
 

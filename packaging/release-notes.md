@@ -1,7 +1,14 @@
-**TurboCAT 4, third test release**: the 1994–96 Amiga disk cataloguer, back for
+**TurboCAT 4, fourth test release**: the 1994–96 Amiga disk cataloguer, back for
 Windows, macOS and Linux, with TurboView to search your collection on a real or emulated Amiga.
 
-## New in beta 3
+## New in beta 4
+
+- **TurboView opens big collections much sooner, and says what it's doing**: with thousands of disks its
+  window sat empty while it read the list. Now the first disks show quickly, the bottom line shows how
+  far a search has got, and typing, a click or a key stops it.
+- **Searching every file name** in TurboView shows its progress and takes about half the time.
+
+## New in beta 3, earlier the same day
 
 - **Every game in one list**: Games › By game shows each game once, with its picture, year, maker and
   where your copies are, whether on floppies, in WHDLoad archives or inside a hard disk image. An
