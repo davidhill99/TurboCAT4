@@ -38,7 +38,7 @@
 extern void fast_inflate(unsigned char *out, const unsigned char *in, void *work_end);
 #define FZ_WORK 2928             /* inflate's tables, off the stack (see inflate_glue.asm) */
 
-static const char version[] = "\0$VER: TurboView 4.0 alpha 7 (13.11.2026)";
+static const char version[] = "\0$VER: TurboView 4.0 alpha 8 (27.12.2026)";
 
 long __stack = 40000;            /* the boot Shell's default 4 KB is too little for GadTools */
 
@@ -122,13 +122,29 @@ static int fields(char *s, char **out, int max)
     return n;
 }
 
+/* The lists are read from start to end, one at a time. The C library asks for 1 KB at once, which
+   from a folder an emulator shares is a slow request each time (1,250 to open a list of 5,800
+   disks), so they share one big buffer: 32 KB, or 4 KB on an Amiga short of memory. */
 static FILE *open_cat(const char *name)
 {
+    static char *iobuf;
+    static size_t iosize;
+    FILE *f;
     char path[260];
     strcpy(path, catdir);
     strcat(path, name);
-    return fopen(path, "r");
+    f = fopen(path, "r");
+    if (f && !iobuf) {
+        iosize = AvailMem(MEMF_LARGEST) > 700000 ? 32768 : 4096;
+        iobuf = malloc(iosize);
+    }
+    if (f && iobuf) setvbuf(f, iobuf, _IOFBF, iosize);
+    return f;
 }
+
+/* Asked now and then while a list is read: shows how far it has got, and says 1 to stop. Set by
+   the window; the Shell version has none. */
+static int (*progress)(unsigned long done, unsigned long of);
 
 /* fopen with AmigaDOS's "Please insert volume" requester turned off: a missing disk just fails. */
 static FILE *fopen_quiet(const char *path, const char *mode)
@@ -475,11 +491,16 @@ static long search_items(const char *text, char flag, emit_fn emit, long max)
 {
     FILE *f = open_cat("TurboCAT.cat");
     char *fl[9], buf[ROWLEN], name[80];
-    long total = 0;
+    long total = 0, seen = 0;
     if (!f) return -1;
     set_needle(text);
     while (fgets(line, LINE, f)) {
         if (line[0] != 'I' || line[1] != '\t') continue;
+        if (!(seen++ & 127) && progress && progress(seen, nitems)) { fclose(f); return -3; }
+        if (!needle_n && !flag && total >= max && nitems > total) {
+            total = nitems;                /* everything, and the list is full: no need to read on */
+            break;
+        }
         chomp(line);
         if (fields(line, fl, 9) < 8) continue;
         if (flag && !strchr(fl[2], flag)) continue;
@@ -502,6 +523,7 @@ static long search_files(const char *text, emit_fn emit, long max)
     FILE *f;
     char *fl[5], buf[ROWLEN];
     long total = 0;
+    unsigned long seen = 0, done = 0, size;
     search_cut = 0;
     if (nx_open()) {                       /* the search disk's index: quickest */
         set_needle(text);
@@ -522,13 +544,18 @@ static long search_files(const char *text, emit_fn emit, long max)
         return s.total;
     }
     set_needle(text);
+    fseek(f, 0, SEEK_END);
+    size = ftell(f);
+    fseek(f, 0, SEEK_SET);
     while (fgets(line, LINE, f)) {
+        done += strlen(line);
+        if (!(seen++ & 1023) && progress && progress(done >> 8, (size >> 8) + 1)) { fclose(f); return -3; }
+        if (!contains(line, text)) continue;                  /* quick: most lines stop here */
         chomp(line);
         if (fields(line, fl, 5) < 4 || !contains(fl[2], text)) continue;
-        if (total < max) {
-            sprintf(buf, "#%04ld %.100s", atol(fl[1]), fl[2]);
-            emit(atol(fl[1]), buf);
-        }
+        if (total >= max) { search_cut = 1; break; }          /* full: millions more may follow */
+        sprintf(buf, "#%04ld %.100s", atol(fl[1]), fl[2]);
+        emit(atol(fl[1]), buf);
         total++;
     }
     fclose(f);
@@ -540,11 +567,12 @@ static long search_tunes(const char *text, emit_fn emit, long max, int favourite
 {
     FILE *f = open_cat("TurboCAT.mus");
     char *tf[8], buf[ROWLEN];
-    long total = 0;
+    long total = 0, seen = 0;
     if (!f) return -1;
     set_needle(text);
     while (fgets(line, LINE, f)) {
         int nf, fav;
+        if (!(seen++ & 255) && progress && progress(0, 0)) { fclose(f); return -3; }
         chomp(line);
         nf = fields(line, tf, 8);
         if (nf < 6 || (!contains(tf[2], text) && !contains(tf[5], text))) continue;
@@ -644,9 +672,11 @@ static int details(long number, emit_fn emit, int maxfiles)
                 sprintf(buf, "  %-40.200s %8s", ff[2], ff[3]);
                 emit(number, buf);
             }
-            shown++;
+            /* a hard disk can hold hundreds of thousands: don't read them all just to count them */
+            if (++shown >= maxfiles + 2000) break;
         }
-        if (shown > maxfiles) { sprintf(buf, "  ... and %d more", shown - maxfiles); emit(number, buf); }
+        if (shown >= maxfiles + 2000) emit(number, "  ... and thousands more");
+        else if (shown > maxfiles) { sprintf(buf, "  ... and %d more", shown - maxfiles); emit(number, buf); }
         fclose(f);
     } else if (fz_open()) {
         unsigned long i;
@@ -839,7 +869,7 @@ static void shell(void)
         } else n = search_items(s, 0, print_row, 20);
         if (n == -3) { printf("Stopped.\n"); continue; }
         if (n == 0) printf("Nothing found.\n");
-        else if (!strncmp(s, "f ", 2) && search_cut) printf("... and more on later disks. Type more of the name to narrow it down.\n");
+        else if (!strncmp(s, "f ", 2) && search_cut) printf("... and more. Type more of the name to narrow it down.\n");
         else if (n > 20) printf("... and %ld more. Type more of the name to narrow it down.\n", n - 20);
     }
 }
@@ -952,15 +982,42 @@ static void show_details(long number)
     update_buttons();
 }
 
-/* While the packed file list is searched: show how far it has got, and stop if anything is
-   waiting in the window's message port (a click, a key, the close gadget). */
-static int win_fz_stop(unsigned long done, unsigned long of)
+/* Has the user done something while a search runs? A click or key waiting in the window's message
+   port, or different words in the search box. The port also gets a tick ten times a second, and
+   redraw requests, which mean nothing here. */
+static int interrupted(void)
+{
+    struct Node *n;
+    int yes = 0;
+    if (g_search && strcmp(((struct StringInfo *)g_search->SpecialInfo)->Buffer, last_text)) return 1;
+    Forbid();
+    for (n = win->UserPort->mp_MsgList.lh_Head; n->ln_Succ && !yes; n = n->ln_Succ) {
+        ULONG class = ((struct IntuiMessage *)n)->Class;
+        yes = class == IDCMP_CLOSEWINDOW || class == IDCMP_GADGETUP || class == IDCMP_GADGETDOWN ||
+              class == IDCMP_VANILLAKEY;
+    }
+    Permit();
+    return yes;
+}
+
+static int shown_pc;
+
+/* Show how far a search has got, when that has changed. Not static: called through a pointer
+   (see add_row). */
+int show_progress(unsigned long done, unsigned long of)
 {
     char buf[100];
-    if (!IsMsgPortEmpty(win->UserPort)) return 1;
-    sprintf(buf, "Searching every file name: %lu%% (click or press a key to stop)",
-            of ? done * 100 / of : 0);
-    set_status(buf);
+    int pc = of ? (int)(done * 100 / of) : -1;
+    if (interrupted()) return 1;
+    if (pc != shown_pc) {
+        shown_pc = pc;
+        if (pc > 100) pc = 100;
+        if (in_mode == 1) sprintf(buf, "Searching every file name: %d%% (click to stop)", pc < 0 ? 0 : pc);
+        else if (in_mode == 2 || pc < 0) strcpy(buf, "Searching the tunes...");
+        else if (search_text[0] || show_mode) sprintf(buf, "Searching %ld disks: %d%%", nitems, pc);
+        else sprintf(buf, "Reading the list of %ld disks...", nitems);
+        set_status(buf);
+    }
     return 0;
 }
 
@@ -971,14 +1028,23 @@ static void run_search(void)
 {
     char buf[120];
     long total;
+    struct TagItem busy[2];
     strcpy(last_text, search_text);
     set_attrs(g_results, GTLV_Labels, ~0UL);
     new_list(&row_list);
     nrows = 0;
     selected = -1;
+    /* the pointer shows it is busy (Workbench 3 and later have their own; others keep theirs) */
+    if (IntuitionBase->LibNode.lib_Version >= 39) {
+        busy[0].ti_Tag = WA_BusyPointer; busy[0].ti_Data = TRUE;
+        busy[1].ti_Tag = TAG_DONE;
+        SetWindowPointerA(win, busy);
+    }
+    shown_pc = -2;                         /* say something straight away */
+    progress = show_progress;
     if (in_mode == 1 && strlen(search_text) < 2) total = -2;
     else if (in_mode == 1) {
-        fz_stop = win_fz_stop;
+        fz_stop = show_progress;
         total = search_files(search_text, add_row, MAXROWS);
         fz_stop = NULL;
     }
@@ -986,20 +1052,23 @@ static void run_search(void)
     else if (show_mode == FAV_SHOW) {
         /* Favourites: everything starred in TurboCAT, disks and games first, then tunes */
         long items = search_items(search_text, 'F', add_row, MAXROWS);
-        long tunes = search_tunes(search_text, add_row, items < MAXROWS ? MAXROWS - items : 0, 1);
-        total = items < 0 ? tunes : tunes < 0 ? items : items + tunes;
+        long tunes = items == -3 ? -3 : search_tunes(search_text, add_row, items < MAXROWS ? MAXROWS - items : 0, 1);
+        total = items == -3 || tunes == -3 ? -3 : items < 0 ? tunes : tunes < 0 ? items : items + tunes;
     }
     else total = search_items(search_text, show_flags[show_mode], add_row, MAXROWS);
+    progress = NULL;
     set_attrs(g_results, GTLV_Labels, (ULONG)&row_list);
     set_attrs(g_results, GTLV_Top, 0);
     if (total == -2) strcpy(buf, "Type at least 2 letters of a file name.");
-    else if (total == -3) strcpy(buf, "Stopped. Searching every file name from a floppy is slow.");
+    else if (total == -3) strcpy(buf, "Stopped.");
     else if (total < 0) strcpy(buf, "The catalogue can't be read.");
     else if (total == 0 && show_mode == FAV_SHOW && !search_text[0])
         strcpy(buf, "No favourites yet: star disks or tunes in TurboCAT (Ctrl+D).");
     else if (total == 0) strcpy(buf, "Nothing found.");
     else if (in_mode == 1 && search_cut)
         sprintf(buf, "Showing the first %d; there are more on later disks. Type more to narrow it down.", MAXROWS);
+    else if (total == nitems && total > MAXROWS && !search_text[0])
+        sprintf(buf, "%ld disks; showing the first %d. Type part of a name to search them all.", total, MAXROWS);
     else if (total > MAXROWS) sprintf(buf, "%ld found; showing %d. Type more to narrow it down.", total, MAXROWS);
     else sprintf(buf, "%ld found.", total);
     set_status(buf);
@@ -1007,6 +1076,10 @@ static void run_search(void)
         selected = 0;
         set_attrs(g_results, GTLV_Selected, 0);
         show_details(rows[0].number);
+    }
+    if (IntuitionBase->LibNode.lib_Version >= 39) {
+        busy[0].ti_Tag = TAG_DONE;
+        SetWindowPointerA(win, busy);
     }
 }
 
