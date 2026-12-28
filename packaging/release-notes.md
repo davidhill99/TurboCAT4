@@ -12,7 +12,7 @@ Windows, macOS and Linux, with TurboView to search your collection on a real or 
   far a search has got, and typing, a click or a key stops it.
 - **Searching every file name** in TurboView shows its progress and takes about half the time.
 
-## New in beta 3, (27 December)
+## New in beta 3 (27 December)
 
 - **Every game in one list**: Games › By game shows each game once, with its picture, year, maker and
   where your copies are, whether on floppies, in WHDLoad archives or inside a hard disk image. An
