@@ -45,6 +45,13 @@ PUBLISHERS = {
 }
 
 CUSTOM_BOOT = "custom boot code"
+REPAIRED = "[f TurboCAT]"        # in the name of every copy TurboCAT repairs
+
+
+def _named_a_tool(source):
+    from . import utilities
+    title = clean_title(source).replace("_", " ")
+    return bool(utilities.NAME.search(title) or utilities.TOOL_NAMES.search(title))
 
 
 def _tosec_fields(name):
@@ -133,6 +140,12 @@ def classify(cat):
         if re.search(r"(^|/)[^/]*\bgames?\b[^/]*$", folder, re.I):
             found[m["id"]] = f"it's in a games folder ({os.path.basename(folder)})"
             continue
+        title = normal(clean_title(src))
+        # A known game's title counts even with a word like "magic" or "killer" in it (Magic
+        # Pockets), unless its folder says it is something else.
+        if title and title in lr and not NOT_GAME.search(folder) and not DEMO_FOLDER.search(folder):
+            found[m["id"]] = "the title is in the libretro game list"
+            continue
         # Weaker signs: not for things that are clearly something else.
         if NOT_GAME.search(base) or NOT_GAME.search(folder) or DEMO_FOLDER.search(folder):
             continue
@@ -143,16 +156,25 @@ def classify(cat):
         if pub:
             found[m["id"]] = f"published by {pub}, a games publisher"
             continue
-        title = normal(clean_title(src))
         key = m["sha1"] or ("path:" + src)
-        if (title and title in lr) or key in online:
+        if key in online:
             found[m["id"]] = "the title is in the libretro game list"
             continue
         boot = m["boot_kind"] or next((k["boot_kind"] for k in kids if k["boot_kind"]), "")
         # PD compilations boot their own menu, so for them a custom loader says nothing.
-        if boot.startswith(CUSTOM_BOOT) and "PD" not in _tosec_fields(src):
+        # Copiers and other tools boot themselves too; and a copy TurboCAT repaired has left the
+        # folder that said what it was, so it goes by the disk it was made from (below).
+        if boot.startswith(CUSTOM_BOOT) and "PD" not in _tosec_fields(src) and \
+                REPAIRED not in base and not _named_a_tool(src):
             found[m["id"]] = "it boots its own loader, as most commercial games do (a likely guess)"
             continue
+
+    # A repaired copy is a game if the disk it was made from is.
+    games = {normal(clean_title(m["source"])) for m in tops if m["id"] in found}
+    for m in tops:
+        if m["id"] not in found and REPAIRED in m["source"] and m["status"] != "empty" and \
+                normal(clean_title(m["source"])) in games:
+            found[m["id"]] = "it's a repaired copy of a game"
 
     # Disks of a set go together: Disk 2 of Dune is a game because Disk 1 is.
     sets = {}

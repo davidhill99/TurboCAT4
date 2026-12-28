@@ -16,7 +16,9 @@ ONLINE = [
     ("Find pictures online",
      "GitHub (the libretro-thumbnails collection) and the Internet Archive",
      "The titles of games and the names of magazines it looks up. Once you switch it on, new "
-     "disks are looked up after each scan; Tools › Find pictures online is where it starts."),
+     "disks are looked up after each scan; Tools › Find pictures online is where it starts. "
+     "Games › By game fetches the box, title screen and an in-game shot of the games you look at, "
+     "by title."),
     ("Find out about games online",
      "Wikidata and Wikipedia",
      "Nothing about your disks to Wikidata: it downloads its whole list of Amiga games and "

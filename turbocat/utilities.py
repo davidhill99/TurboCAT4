@@ -25,6 +25,8 @@ NAME = re.compile(
     r"database|spreadsheet|calc|terminal|modem|printer|font|icon ?(editor|maker)|"
     r"action replay|degrader|relokick|emulator|viewer|converter|benchmark|sysinfo|diagnostics?)\b",
     re.I)
+TOOL_NAMES = re.compile(r"\b(copy ?disks?|supercopy\w*|tool ?(box|disk)|directory opus|(octa)?med|"
+                        r"copiers?|archivers?)\b", re.I)
 MUSIC_DATA = re.compile(r"\b(modules?|mods|samples?|music ?disk|songs?)\b", re.I)
 
 

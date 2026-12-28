@@ -10,7 +10,7 @@ Only when you use these features:
 
 | Feature | Contacts | What it sends |
 |---|---|---|
-| Find pictures online | GitHub (the libretro-thumbnails collection) and the Internet Archive | The titles of games and the names of magazines it looks up. Once you switch it on, new disks are looked up after each scan; Tools › Find pictures online is where it starts. |
+| Find pictures online | GitHub (the libretro-thumbnails collection) and the Internet Archive | The titles of games and the names of magazines it looks up. Once you switch it on, new disks are looked up after each scan; Tools › Find pictures online is where it starts. Games › By game fetches the box, title screen and an in-game shot of the games you look at, by title. |
 | Find out about games online | Wikidata and Wikipedia | Nothing about your disks to Wikidata: it downloads its whole list of Amiga games and programs and matches the names on your computer. Wikipedia is asked for the article of each title found, by its title. Once you switch it on, new disks are looked up after each scan. Links to Hall of Light, Lemon Amiga and MobyGames only open in your web browser if you click them. |
 | Identify disks online | tosecdev.org and GitHub (the libretro database) | Nothing about your disks: it downloads the whole list of known Amiga disks and matches the checksums on your computer. |
 | Look on Aminet for missing files | aminet.net | The names of the damaged files it looks for. It downloads only files with exactly the same name and size. |

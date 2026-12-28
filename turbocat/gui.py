@@ -24,18 +24,18 @@ from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QFontMetric
                            QAction, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QAbstractItemView, QTreeView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
-                               QFrame, QGridLayout, QLayout, QProgressDialog, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+                               QFrame, QGridLayout, QLayout, QProgressDialog, QListView, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QRadioButton,
                                QButtonGroup, QHBoxLayout, QProgressBar,
                                QHeaderView, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate,
-                               QTableView, QToolTip, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetItem)
+                               QTableView, QToolButton, QToolTip, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetItem)
 
 from . import APP_NAME, CONTACT, DONATE, LICENCE, VERSION
 from . import ags, amigaimg, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, replace, stats
 from .bootblock import best_title
 from .catalogue import Catalogue, matches, search_words
-from . import library, ownnames, places, reveal, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
+from . import gameart, library, ownnames, places, reveal, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
 from .scanner import BIG_ARCHIVE, recheck, rescan_all, scan
 from .jobs import InfoWorker, OnlineAgainWorker, PictureWorker, TurboViewWorker
 
@@ -2338,13 +2338,34 @@ class CollectionGamesModel(DiskGamesModel):
     def __init__(self):
         super().__init__(show_disk=False)
         self.queue, self.asked, self.rows_of = [], set(), {}
+        self.boxes = False                # show box art (else title screens)
+        self.art = {}                     # (title, kind) -> its file, "" if there is none
+        self.art_queue, self.art_rows, self.art_busy = [], {}, set()
 
     def set_games(self, games):
         super().set_games(games)
         self.rows_of = {}
+        self.art_rows = {g["title"]: n for n, g in enumerate(games)}
         for n, g in enumerate(games):
             if g.get("shot"):
                 self.rows_of.setdefault((g["shot"]["source"], g["shot"]["picture"]), []).append(n)
+
+    want_art = Signal()               # pictures from the online collection (ArtReader)
+
+    def ask_art(self, title, kind):
+        """The box, title screen or in-game shot of a game: its file, "" if there is none, or None
+        while it is being fetched."""
+        got = self.art.get((title, kind))
+        if got is None and (title, kind) not in self.art_busy and (title, kind) not in self.art_queue:
+            self.art_queue.append((title, kind))
+            self.want_art.emit()
+        return got
+
+    def art_read(self, title, kind, path):
+        self.art[(title, kind)] = path
+        n = self.art_rows.get(title)
+        if n is not None and kind == gameart.BOX:
+            self.dataChanged.emit(self.index(n, 0), self.index(n, 1))
 
     def picture(self, g, row=None):
         """The picture for a game's row: its menu screenshot once read (asked for if not), else a
@@ -2459,6 +2480,68 @@ class GameRowDelegate(QStyledItemDelegate):
         p.restore()
 
 
+class GameWallDelegate(QStyledItemDelegate):
+    """Games › By game as a wall of boxes: the box (or the title screen, for a game with no box
+    picture), the title under it, and the star in the corner."""
+    CELL_W, CELL_H, BOX_W, BOX_H = 158, 232, 138, 174
+
+    def __init__(self, model, parent=None):
+        super().__init__(parent)
+        self.model = model
+
+    def sizeHint(self, opt, index):
+        return QSize(self.CELL_W, self.CELL_H)
+
+    def paint(self, p, opt, index):
+        g = index.data(Qt.ItemDataRole.UserRole)
+        if g is None:
+            return
+        r = opt.rect
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(r, C["surface"])
+        if opt.state & QStyle.StateFlag.State_Selected:
+            p.setPen(QPen(C["accent"], 2))
+            p.setBrush(C["accent-tint"])
+            p.drawRoundedRect(QRectF(r).adjusted(3, 3, -3, -3), 6, 6)
+        bx, by = r.left() + (r.width() - self.BOX_W) // 2, r.top() + 10
+        box = self.model.ask_art(g["title"], gameart.BOX)
+        path = box or (self.model.picture(g) if box == "" else None)
+        pm = thumb(path, self.BOX_W, self.BOX_H) if path else None
+        if pm is not None:
+            # boxes stand on the shelf: lined up along the bottom
+            px, py = bx + (self.BOX_W - pm.width()) // 2, by + self.BOX_H - pm.height()
+            p.drawPixmap(px, py, pm)
+            p.setPen(QPen(C["line"], 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(px, py, pm.width() - 1, pm.height() - 1)
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(C["neutral-tint"])
+            p.drawRoundedRect(QRectF(bx, by, self.BOX_W, self.BOX_H), 4, 4)
+            p.drawPixmap(bx + (self.BOX_W - 24) // 2, by + (self.BOX_H - 24) // 2, icon("game", 24))
+        if CollectionGamesModel.key(g) in self.model.starred:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(C["surface"])
+            p.drawEllipse(QRectF(r.left() + 6, r.top() + 6, 24, 24))
+            p.drawPixmap(r.left() + 10, r.top() + 10, icon("star", 16))
+        f = ui_font(12, QFont.Weight.Medium)
+        fm = QFontMetrics(f)
+        p.setFont(f)
+        p.setPen(C["ink"])
+        area = QRectF(r.left() + 8, by + self.BOX_H + 5, r.width() - 16, fm.height() * 2 + 2)
+        # two lines, the second shortened if the title is longer still
+        words, first = g["title"].split(), ""
+        while words and fm.horizontalAdvance((first + " " + words[0]).strip()) <= area.width():
+            first = (first + " " + words.pop(0)).strip()
+        lines = [x for x in (first, " ".join(words)) if x]
+        for n, text in enumerate(lines):
+            p.drawText(QRectF(area.x(), area.y() + n * fm.height(), area.width(), fm.height()),
+                       Qt.AlignmentFlag.AlignHCenter,
+                       fm.elidedText(text, Qt.TextElideMode.ElideRight, int(area.width())))
+        p.restore()
+
+
 class GameCard(QWidget):
     """The right-hand panel for a game in Games › By game: its picture, what is known about it, and
     each copy with its own Play."""
@@ -2481,6 +2564,28 @@ class GameCard(QWidget):
             v.addWidget(w)
         self.picture = PictureView()
         v.addWidget(self.picture)
+        # its box, title screen and an in-game shot, small: click one to see it above
+        self.art_row = QWidget()
+        ar = QHBoxLayout(self.art_row)
+        ar.setContentsMargins(0, 0, 0, 0)
+        ar.setSpacing(8)
+        self.art_buttons = {}
+        for kind, name in gameart.KINDS.items():
+            b = QToolButton()
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            b.setText(name)
+            b.setFont(ui_font(11))
+            b.setIconSize(QSize(84, 84))
+            b.setAutoRaise(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(f"{name}: click to see it larger")
+            b.clicked.connect(lambda _=False, kind=kind: self.set_picture(self.art.get(kind)))
+            ar.addWidget(b)
+            self.art_buttons[kind] = b
+        ar.addStretch(1)
+        self.art = {}
+        self.art_row.hide()
+        v.addWidget(self.art_row)
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(16)
         self.grid.setVerticalSpacing(6)
@@ -2556,6 +2661,29 @@ class GameCard(QWidget):
         self.picture.setVisible(bool(path))
         if path:
             self.picture.set_picture(path)
+
+    def set_art(self, art):
+        """{kind: file} of what the online collection has of this game."""
+        self.art = {k: p for k, p in art.items() if p}
+        for kind, b in self.art_buttons.items():
+            path = self.art.get(kind)
+            pm = thumb(path, 84, 84) if path else None
+            b.setVisible(pm is not None)
+            if pm is not None:
+                b.setIcon(QIcon(pm))
+        self.art_row.setVisible(bool(self.art))
+
+
+class ArtReader(QThread):
+    """Fetches box covers and screens for Games › By game in the background (gameart.get)."""
+    got = Signal(str, str, str)
+
+    def __init__(self, wanted):
+        super().__init__()
+        self.wanted, self.stopping, self.ok = wanted, False, True
+
+    def run(self):
+        self.ok = gameart.get(self.wanted, self.got.emit, stop=lambda: self.stopping)
 
 
 class IndexStrip(QWidget):
@@ -7192,7 +7320,7 @@ class MainWindow(QMainWindow):
                            and self.details.star_game(i.data(Qt.ItemDataRole.UserRole)))
         fv.selectionModel().currentRowChanged.connect(self._fav_game_changed)
         self.stack.addWidget(fv)
-        # Games › Games: every game in the collection, inside hard disks too, each once
+        # Games › By game: every game in the collection, inside hard disks too, each once
         self.games_model = CollectionGamesModel()
         self.games_proxy = DiskGamesFilter()
         self.games_proxy.setSourceModel(self.games_model)
@@ -7220,11 +7348,64 @@ class MainWindow(QMainWindow):
         gv.customContextMenuRequested.connect(self._any_game_menu)
         self.games_index = IndexStrip()
         self.games_index.jump.connect(self._jump_to_row)
+        # ... or as a wall of boxes: the same list and selection, drawn differently
+        wall = self.games_wall = QListView()
+        wall.setObjectName("gameRows")
+        wall.setModel(self.games_proxy)
+        wall.setSelectionModel(gv.selectionModel())
+        wall.setViewMode(QListView.ViewMode.IconMode)
+        wall.setResizeMode(QListView.ResizeMode.Adjust)
+        wall.setMovement(QListView.Movement.Static)
+        wall.setUniformItemSizes(True)
+        wall.setSpacing(0)
+        for view in (gv, wall):
+            view.setFrameShape(QFrame.Shape.NoFrame)       # the panel round them has the border
+        wall.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        wall.verticalScrollBar().setSingleStep(58)
+        wall.setItemDelegate(GameWallDelegate(self.games_model, wall))
+        wall.activated.connect(self._play_any_game)
+        wall.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        wall.customContextMenuRequested.connect(self._any_game_menu)
+        self.games_views = QStackedWidget()
+        self.games_views.addWidget(gv)
+        self.games_views.addWidget(wall)
+        self.art_reader, self.art_wait = None, False
+        self.art_timer = QTimer(self, singleShot=True, interval=80)
+        self.art_timer.timeout.connect(self._read_art)
+        self.games_model.want_art.connect(lambda: self.art_wait or self.art_timer.start())
         self.games_page = QWidget()
-        gl = QHBoxLayout(self.games_page)
+        gp = QVBoxLayout(self.games_page)
+        gp.setContentsMargins(0, 0, 0, 0)
+        gp.setSpacing(0)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(12, 6, 12, 6)
+        bar.setSpacing(6)
+        pics = QLabel("Pictures")
+        pics.setFont(ui_font(12))
+        pics.setObjectName("muted")
+        bar.addWidget(pics)
+        self.pics_titles, self.pics_boxes = QPushButton("Title screens"), QPushButton("Box art")
+        self.pics_group = QButtonGroup(self)
+        for b, tip in ((self.pics_titles, "A list, each game with its title screen"),
+                       (self.pics_boxes, "A wall of game boxes (fetched online as you scroll, and kept)")):
+            b.setObjectName("segment")
+            b.setCheckable(True)
+            b.setFont(ui_font(12, QFont.Weight.DemiBold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(tip)
+            self.pics_group.addButton(b)
+            bar.addWidget(b)
+        self.pics_titles.clicked.connect(lambda: self.set_game_pictures(False))
+        self.pics_boxes.clicked.connect(lambda: self.set_game_pictures(True))
+        bar.addStretch(1)
+        gp.addLayout(bar)
+        gl = QHBoxLayout()
         gl.setContentsMargins(0, 0, 0, 0)
         gl.setSpacing(0)
-        gl.addWidget(gv, 1)
+        gp.addLayout(gl, 1)
+        gl.addWidget(self.games_views, 1)
+        self._show_boxes(bool(self.cat.get_meta("games_boxes", False)) and
+                         bool(self.cat.get_meta("online_pictures", False)))
         gl.addWidget(self.games_index)
         self.stack.addWidget(self.games_page)
         panel = QFrame()
@@ -7888,8 +8069,84 @@ class MainWindow(QMainWindow):
     def _jump_to_row(self, row):
         """The index strip: the first game under that letter, at the top of the list."""
         idx = self.games_proxy.index(row, 0)
-        self.games_view.setCurrentIndex(idx)
-        self.games_view.scrollTo(idx, QAbstractItemView.ScrollHint.PositionAtTop)
+        view = self.games_views.currentWidget()
+        view.setCurrentIndex(idx)
+        view.scrollTo(idx, QAbstractItemView.ScrollHint.PositionAtTop)
+
+    def _show_boxes(self, on):
+        self.games_model.boxes = on
+        (self.pics_boxes if on else self.pics_titles).setChecked(True)
+        self.games_views.setCurrentWidget(self.games_wall if on else self.games_view)
+
+    def set_game_pictures(self, boxes):
+        """Games › By game: a list with title screens, or a wall of boxes. Boxes come from the
+        internet, so the first time it asks, like Find pictures online."""
+        if boxes and not self.cat.get_meta("online_pictures", False):
+            self.find_online()
+            if not self.cat.get_meta("online_pictures", False):
+                self._show_boxes(False)
+                return
+        self.cat.set_meta("games_boxes", bool(boxes))
+        self._show_boxes(boxes)
+        idx = self.games_view.currentIndex()
+        if idx.isValid():
+            self.games_views.currentWidget().scrollTo(idx, QAbstractItemView.ScrollHint.PositionAtCenter)
+            self._any_game_changed(idx)
+
+    def _read_art(self):
+        """Fetch the pictures asked for, the newest first: what has scrolled away can wait."""
+        if self.closing or self.art_wait:
+            return
+        if self.art_reader is not None and self.art_reader.isRunning():
+            self.art_timer.start(150)
+            return
+        q = self.games_model.art_queue
+        batch, self.games_model.art_queue = q[-24:], q[-200:-24]
+        if not batch:
+            return
+        self.games_model.art_busy = set(batch)
+        self.art_reader = ArtReader(batch[::-1])
+        self.art_reader.got.connect(self._art_read)
+        self.art_reader.finished.connect(self._art_done)
+        self.art_reader.start()
+
+    def _art_done(self):
+        model = self.games_model
+        # what failed on its own (a slow reply) is asked for again when next drawn or chosen
+        model.art_busy = set()
+        if self.art_reader.ok and not model.art_queue:
+            self.games_wall.viewport().update()
+        if not self.art_reader.ok:
+            # no internet: try again in a minute, rather than at every redraw
+            self.art_wait = True
+            self.games_model.art_queue = []
+            QTimer.singleShot(60000, self._art_retry)
+            return
+        if self.games_model.art_queue:
+            self.art_timer.start()
+
+    def _art_retry(self):
+        self.art_wait = False
+        if not self.closing:
+            self.games_wall.viewport().update()
+
+    def _art_read(self, title, kind, path):
+        self.games_model.art_read(title, kind, path)
+        g = self.details.game_card.game
+        if g is not None and g["title"] == title:
+            self._show_art(g, fresh=kind if path else None)
+
+    def _show_art(self, g, fresh=None):
+        """The chosen game's box, title screen and in-game shot in the panel on the right."""
+        if not self.cat.get_meta("online_pictures", False):
+            return
+        card, model = self.details.game_card, self.games_model
+        art = {k: model.ask_art(g["title"], k) for k in gameart.KINDS}
+        card.set_art(art)
+        # the box above, in the wall; and any picture at all where there was none
+        if (model.boxes and art[gameart.BOX] and fresh in (None, gameart.BOX)) or \
+                (fresh and not card.picture.isVisibleTo(card)):
+            card.set_picture(art[gameart.BOX if model.boxes and art[gameart.BOX] else fresh])
 
     def _read_shots(self):
         """Read the screenshots the Games list is waiting for, a batch at a time, in the background."""
@@ -7915,6 +8172,8 @@ class MainWindow(QMainWindow):
         if g is None:
             return
         self.details.show_game(g, self.games_model.picture(g), self._play_copy, self._show_copy_in_list)
+        self.details.game_card.set_art({})
+        self._show_art(g)
         self.play_top.setText("Play")
         self.play_top.setEnabled(True)
         self.play_top.setToolTip("Start this game from " + g["copies"][0]["where"])
@@ -7929,12 +8188,14 @@ class MainWindow(QMainWindow):
     def _play_any_game(self, index):
         g = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
         if g is None or (QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton
+                         and self.games_views.currentWidget() is self.games_view
                          and on_star(self.games_view, index)):
             return
         self._play_copy(g["copies"][0])
 
     def _any_game_menu(self, pos):
-        index = self.games_view.indexAt(pos)
+        view = self.games_views.currentWidget()
+        index = view.indexAt(pos)
         g = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
         if g is None:
             return
@@ -7945,7 +8206,11 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         for c in g["copies"]:
             menu.addAction(f"Show {c['where']} in the list", lambda c=c: self._show_copy_in_list(c))
-        menu.exec(self.games_view.viewport().mapToGlobal(pos))
+        menu.addSeparator()
+        starred = CollectionGamesModel.key(g) in self.games_model.starred
+        menu.addAction("Remove from favourites" if starred else "Add to favourites",
+                       lambda: self._star_any_game(g))
+        menu.exec(view.viewport().mapToGlobal(pos))
 
     def _show_copy_in_list(self, c):
         """Back to the list of items, with the copy's item (or its hard disk) selected."""
@@ -9735,6 +10000,10 @@ class MainWindow(QMainWindow):
             self.live_loader.wait(30000)     # reading it while a scan runs (_live_reload)
         if self.details.games_reader is not None:
             self.details.games_reader.wait(30000)   # a hard disk's list of games (DiskGamesReader)
+        for t in (self.shot_reader, self.art_reader):       # pictures for Games › By game
+            if t is not None and t.isRunning():
+                t.stopping = True
+                t.wait(15000)
         self.player_bar.player.stop()
         if self.tv_timer.isActive() and self.worker is None and self.pic_worker is None:
             self.tv_timer.stop()             # favourites just changed: give TurboView them first

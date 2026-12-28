@@ -3,12 +3,16 @@ Windows, macOS and Linux, with TurboView to search your collection on a real or 
 
 ## New in beta 4
 
+- **Box art**: in Games › By game, choose Box art for a wall of game boxes, fetched as you scroll. Choose
+  a game to see its box, title screen and an in-game shot. No account needed.
+- **A tidier Games list**: copy and utility disks no longer get in, and games such as Magic Pockets
+  are no longer left out.
 - **TurboView opens big collections much sooner, and says what it's doing**: with thousands of disks its
   window sat empty while it read the list. Now the first disks show quickly, the bottom line shows how
   far a search has got, and typing, a click or a key stops it.
 - **Searching every file name** in TurboView shows its progress and takes about half the time.
 
-## New in beta 3, earlier the same day
+## New in beta 3, (27 December)
 
 - **Every game in one list**: Games › By game shows each game once, with its picture, year, maker and
   where your copies are, whether on floppies, in WHDLoad archives or inside a hard disk image. An

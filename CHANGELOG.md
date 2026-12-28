@@ -9,8 +9,12 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 Nothing yet.
 
-## 4.0.0-beta.4 — TurboView opens big lists quickly (27 December 2026)
+## 4.0.0-beta.4 — box art, and TurboView opens big lists quickly (28 December 2026)
 
+- **Box art.** Games › By game has a Pictures switch: Title screens (the list as before) or Box art, a wall of game boxes. The covers come from the collection Find pictures online already uses, by each game's title, as you scroll to them, and are kept; a game with no cover shows its title screen. No account is needed, and it asks first if you haven't said yes to looking online. TurboCAT remembers which you chose.
+- **Box, title screen and an in-game shot** of the chosen game in the panel on the right: click one to see it larger.
+- **Copy and utility disks are no longer listed as games.** Copies TurboCAT had repaired were the main cause: away from their Applications folder, a disk that starts itself was guessed to be a game. A repaired copy now counts as whatever its original is.
+- **Games with words like "magic" or "killer" in the title are found** (Magic Pockets, A-10 Tank Killer): a known game's title now counts for more than the words in it.
 - **TurboView says what it is doing, and opens big lists much sooner** (TurboView 4.0 alpha 8). With a list of 5,800 disks its window opened empty and stayed that way with no word of why: it read the whole list, 1 KB at a time, to count what it couldn't show. Now it reads 32 KB at a time, stops once the first 300 are in the list, and the line at the bottom says "Reading the list…" or "Searching… 40%", with the busy pointer on Workbench 3. Typing, a click or a key stops a search that is under way, and new words start a new one.
 - **Searching every file name from a hard drive folder** shows how far it has got, can be stopped, and ends once the list is full (it read all 80 MB in silence). Showing a hard disk image's contents no longer counts every one of its files first.
 
