@@ -35,7 +35,7 @@ from . import APP_NAME, CONTACT, DONATE, LICENCE, VERSION
 from . import ags, amigaimg, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, replace, stats
 from .bootblock import best_title
 from .catalogue import Catalogue, matches, search_words
-from . import gameart, library, lists, ownnames, places, reveal, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
+from . import apps, gameart, library, lists, ownnames, places, reveal, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
 from .scanner import BIG_ARCHIVE, recheck, rescan_all, scan
 from .jobs import InfoWorker, OnlineAgainWorker, PictureWorker, TurboViewWorker
 
@@ -2611,6 +2611,170 @@ class GameWallDelegate(QStyledItemDelegate):
         p.restore()
 
 
+class AppsModel(QAbstractTableModel):
+    """Utilities › By application: each well-known application the collection has (apps.py)."""
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+
+    def set_rows(self, rows):
+        self.beginResetModel()
+        self.rows = rows
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 1
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid():
+            return None
+        r = self.rows[index.row()]
+        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole):
+            return r["title"]
+        if role == Qt.ItemDataRole.UserRole:
+            return r
+        return None
+
+
+class AppRowDelegate(QStyledItemDelegate):
+    """Utilities › By application: what it is for, its name, its versions, and where it is."""
+    PAD, SLOT, ROW_H = 12, 44, 58
+    TONES = {"graphics": "#7a3b69", "3d": "#4a4e8c", "music": "#2f6b4f", "office": "#1d4f91", "code": "#30606b",
+             "disk": "#8a4b1f", "pack": "#5b5b2e", "virus": "#8c2f39", "net": "#2b6a8a", "system": "#555b66"}
+
+    def sizeHint(self, opt, index):
+        return QSize(400, self.ROW_H)
+
+    def paint(self, p, opt, index):
+        g = index.data(Qt.ItemDataRole.UserRole)
+        if g is None:
+            return
+        r = opt.rect
+        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(r, C["accent-tint"] if selected else C["surface"])
+        p.setPen(QPen(C["row-line"], 1))
+        p.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
+        if selected:
+            p.fillRect(r.left(), r.top(), 3, r.height(), C["accent"])
+        # its first letters on the colour of its kind
+        box = QRectF(r.left() + self.PAD, r.top() + (r.height() - self.SLOT) / 2, self.SLOT, self.SLOT)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(self.TONES[g["kind"]]))
+        p.drawRoundedRect(box, 6, 6)
+        p.setPen(QColor("#ffffff"))
+        p.setFont(ui_font(15, QFont.Weight.Bold))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, app_letters(g["title"]))
+        x = box.right() + 14
+        f1, f2, f3 = ui_font(14, QFont.Weight.Medium), data_font(12), ui_font(12)
+        fm1, fm2, fm3 = QFontMetrics(f1), QFontMetrics(f2), QFontMetrics(f3)
+        where = apps.where_text(g)
+        ww = min(fm3.horizontalAdvance(where) + 6, int(r.width() * 0.4))
+        right = r.right() - self.PAD - ww
+        tw = right - 16 - x
+        y = r.top() + (r.height() - fm1.height() - fm2.height()) / 2
+        p.setFont(f1)
+        p.setPen(C["ink"])
+        p.drawText(QRectF(x, y, tw, fm1.height()), Qt.AlignmentFlag.AlignLeft,
+                   fm1.elidedText(g["title"], Qt.TextElideMode.ElideRight, int(tw)))
+        p.setFont(f2)
+        p.setPen(C["ink-muted"])
+        p.drawText(QRectF(x, y + fm1.height(), tw, fm2.height()), Qt.AlignmentFlag.AlignLeft,
+                   fm2.elidedText(apps.facts(g), Qt.TextElideMode.ElideRight, int(tw)))
+        p.setFont(f3)
+        p.drawText(QRectF(right, r.top(), ww, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                   fm3.elidedText(where, Qt.TextElideMode.ElideRight, ww))
+        p.restore()
+
+
+def app_letters(title):
+    """'Deluxe Paint V' -> 'DP', 'ProTracker' -> 'PT', 'LhA' -> 'LA', 'Scala' -> 'Sc'."""
+    caps = re.findall(r"[A-Z0-9]", " ".join(w for w in title.split() if not re.fullmatch(r"[IVX]+", w)))
+    return "".join(caps[:2]) if len(caps) > 1 else title[:2]
+
+
+class AppCard(QWidget):
+    """The right-hand panel for an application: its versions, and every copy with where it is."""
+    MOST = 40                             # copies shown: X-Copy can be on 150 disks
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("detailsPage")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 20, 20, 20)
+        v.setSpacing(10)
+        self.kicker = _wrap_label("", data_font(13), "muted")
+        self.title = _wrap_label("", ui_font(24, QFont.Weight.Bold))
+        self.line = _wrap_label("", ui_font(13), "muted")
+        for w in (self.kicker, self.title, self.line):
+            w.setTextFormat(Qt.TextFormat.PlainText)
+            v.addWidget(w)
+        self.head = QLabel("")
+        self.head.setFont(ui_font(12, QFont.Weight.DemiBold))
+        self.head.setObjectName("muted")
+        v.addSpacing(6)
+        v.addWidget(self.head)
+        self.copies = QVBoxLayout()
+        self.copies.setSpacing(10)
+        v.addLayout(self.copies)
+        v.addStretch(1)
+
+    def show_app(self, g, on_play, on_show):
+        self.kicker.setText(apps.KIND_NAMES[g["kind"]].upper())
+        self.title.setText(g["title"])
+        v = g["versions"]
+        self.line.setText(("Version " if len(v) == 1 else "Versions ") + ", ".join(v) if v else
+                          "The file names don't say which version")
+        n = len(g["copies"])
+        self.head.setText("WHERE IT IS" + (f" · {n:,} COPIES" if n > 1 else ""))
+        GameCard._clear(self.copies)
+        for c in g["copies"][:self.MOST]:
+            line = QHBoxLayout()
+            line.setSpacing(8)
+            words = QVBoxLayout()
+            words.setSpacing(1)
+            top = _wrap_label(c["where"] + (f" · version {c['version']}" if c["version"] else ""),
+                              ui_font(13, QFont.Weight.Medium))
+            path = (f"in {c['holder']} › " if c["holder"] else "") + c["path"].replace(":", ": ").replace("/", " › ")
+            under = _wrap_label(("Hard disk · " if c["hard"] else "") + path, ui_font(12), "muted")
+            for w in (top, under):
+                w.setTextFormat(Qt.TextFormat.PlainText)
+                w.setToolTip(c["source"])
+                words.addWidget(w)
+            line.addLayout(words, 1)
+            if not c["hard"] and not c["inner"]:
+                play = QPushButton("Play")
+                play.setFont(ui_font(13))
+                play.setCursor(Qt.CursorShape.PointingHandCursor)
+                play.setToolTip("Start this disk in the emulator")
+                play.clicked.connect(lambda _=False, c=c: on_play(c))
+                line.addWidget(play, 0, Qt.AlignmentFlag.AlignTop)
+            show = QPushButton("Show")
+            show.setFont(ui_font(13))
+            show.setCursor(Qt.CursorShape.PointingHandCursor)
+            show.setToolTip("Show the disk it is on in the list")
+            show.clicked.connect(lambda _=False, c=c: on_show(c))
+            line.addWidget(show, 0, Qt.AlignmentFlag.AlignTop)
+            self.copies.addLayout(line)
+        if n > self.MOST:
+            self.copies.addWidget(_wrap_label(f"and {n - self.MOST:,} more", ui_font(13), "muted"))
+        self._fit()
+
+    def _fit(self):
+        """As tall as its wrapped lines need at this width, so that a long list scrolls."""
+        self.setMinimumHeight(max(0, self.layout().totalHeightForWidth(self.width())))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if e.size().width() != e.oldSize().width():
+            self._fit()
+
+
 class GameCard(QWidget):
     """The right-hand panel for a game in Games › By game: its picture, what is known about it, and
     each copy with its own Play."""
@@ -3204,6 +3368,20 @@ class DetailsPanel(QFrame):
         gscroll.setWidget(self.game_card)
         self.stack.addWidget(gscroll)
         self.game_page = gscroll
+        self.app_card = AppCard()
+        ascroll = QScrollArea()
+        ascroll.setObjectName("detailsScroll")
+        ascroll.setWidgetResizable(True)
+        ascroll.setFrameShape(QFrame.Shape.NoFrame)
+        ascroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        ascroll.setWidget(self.app_card)
+        self.stack.addWidget(ascroll)
+        self.app_page = ascroll
+
+    def show_app(self, g, on_play, on_show):
+        """Utilities › By application: the chosen application, and each copy of it."""
+        self.app_card.show_app(g, on_play, on_show)
+        self.stack.setCurrentWidget(self.app_page)
 
     def show_game(self, g, picture, on_play, on_show):
         """Games › By game: the chosen game, its picture and details, and each copy to play."""
@@ -7498,6 +7676,41 @@ class MainWindow(QMainWindow):
                          bool(self.cat.get_meta("online_pictures", False)))
         gl.addWidget(self.games_index)
         self.stack.addWidget(self.games_page)
+        # Utilities › By application: the well-known applications, on disks and hard disks (apps.py)
+        self.all_apps = None
+        self.apps_model = AppsModel()
+        av = self.apps_view = QListView()
+        av.setObjectName("gameRows")
+        av.setModel(self.apps_model)
+        av.setFrameShape(QFrame.Shape.NoFrame)
+        av.setUniformItemSizes(True)
+        av.setItemDelegate(AppRowDelegate(av))
+        av.setAccessibleName("Applications")
+        av.selectionModel().currentRowChanged.connect(self._app_changed)
+        self.apps_page = QWidget()
+        ap = QVBoxLayout(self.apps_page)
+        ap.setContentsMargins(0, 0, 0, 0)
+        ap.setSpacing(0)
+        abar = QHBoxLayout()
+        abar.setContentsMargins(12, 6, 12, 6)
+        abar.setSpacing(6)
+        ashow = QLabel("Show")
+        ashow.setFont(ui_font(12))
+        ashow.setObjectName("muted")
+        abar.addWidget(ashow)
+        self.apps_kind = QComboBox()
+        self.apps_kind.setFont(ui_font(13))
+        self.apps_kind.setMinimumHeight(30)
+        self.apps_kind.setAccessibleName("Which kind of application to show")
+        self.apps_kind.addItem("Every kind", "")
+        for key, name, _ in apps.KINDS:
+            self.apps_kind.addItem(name, key)
+        self.apps_kind.currentIndexChanged.connect(lambda _: self.run_search())
+        abar.addWidget(self.apps_kind)
+        abar.addStretch(1)
+        ap.addLayout(abar)
+        ap.addWidget(av, 1)
+        self.stack.addWidget(self.apps_page)
         panel = QFrame()
         panel.setObjectName("panel")
         pl = QVBoxLayout(panel)
@@ -7954,6 +8167,7 @@ class MainWindow(QMainWindow):
     def _make_sets(self):
         self.set_rows, self.member_of, self.disk_no = make_set_items(self.all_items)
         self.fav_games = ags.favourite_games(self.cat)
+        self.all_apps = None
         self.all_games = None
         self._build_all_games()               # (quick: the hard disks' lists were read with the items)
 
@@ -8035,6 +8249,8 @@ class MainWindow(QMainWindow):
             idx = self.fav_view.currentIndex()
             if idx.isValid():
                 self.details.star_game(idx.data(Qt.ItemDataRole.UserRole))
+            return
+        if self.stack.currentWidget() is self.apps_page:          # (an application has no star of its own)
             return
         if self.stack.currentWidget() is self.games_page:         # Games › By game: the game chosen there
             idx = self.games_view.currentIndex()
@@ -8274,6 +8490,53 @@ class MainWindow(QMainWindow):
         g = self.details.game_card.game
         if path and g is not None and g.get("shot") and (g["shot"]["source"], g["shot"]["picture"]) == (source, picture):
             self.details.game_card.set_picture(path)
+
+    # -------------------------------------------------------------- Utilities › By application
+    def _build_apps(self):
+        items = {}
+        for it in self.all_items:
+            if not it.spare_of and (it.type == "HDF" or not it.game):
+                items[it.id] = (library.disk_name(it.path) if it.type == "HDF" else _title_line(it),
+                                it.path, it.type == "HDF")
+        self.all_apps = apps.find(self.cat, items)
+
+    def _fill_apps(self, text):
+        words, kind = search_words(text), self.apps_kind.currentData()
+        rows = [g for g in self.all_apps if (not kind or g["kind"] == kind) and
+                (not words or matches(words, g["title"], apps.KIND_NAMES[g["kind"]], " ".join(g["places"])))]
+        idx = self.apps_view.currentIndex()
+        was = idx.data(Qt.ItemDataRole.UserRole)["title"] if idx.isValid() else None
+        self.apps_model.set_rows(rows)
+        self.result_label.setText(_n(len(rows), "application") + (f" matching “{text}”" if text else ""))
+        # (the page stays when a kind has none, so that another can be chosen)
+        self.stack.setCurrentWidget(self.apps_page)
+        if rows:
+            self.apps_view.setCurrentIndex(self.apps_model.index(
+                next((n for n, g in enumerate(rows) if g["title"] == was), 0), 0))
+        else:
+            self.details.clear()
+
+    def _app_changed(self, current, _previous=None):
+        g = current.data(Qt.ItemDataRole.UserRole) if current.isValid() else None
+        if g is None:
+            return
+        self.details.show_app(g, lambda c: self.play_in_emulator([c["mid"]]), self._show_app_copy)
+        self._update_play_top()
+
+    def _show_app_copy(self, c):
+        """The disk a copy is on, in the list of every item."""
+        it = next((x for x in self.all_items if x.id == c["mid"]), None)
+        self.view_items.setChecked(True)
+        self.search.edit.clear()
+        # another version of a disk is on that disk's row
+        self.current_id = it.version_of if it is not None and it.version_of and self.group_sets else c["mid"]
+        self.set_filter("all")
+
+    def _app_disk(self):
+        """The chosen application's first copy on a disk that can be started, or None."""
+        idx = self.apps_view.currentIndex()
+        copies = idx.data(Qt.ItemDataRole.UserRole)["copies"] if idx.isValid() else []
+        return next((c for c in copies if not c["hard"] and not c["inner"]), None)
 
     def _any_game_changed(self, current, _previous=None):
         g = current.data(Qt.ItemDataRole.UserRole) if current.isValid() else None
@@ -8657,6 +8920,8 @@ class MainWindow(QMainWindow):
         if self.stack.currentWidget() is self.games_page:          # Games › By game
             idx = self.games_view.currentIndex()
             on, text = idx.isValid() and bool(idx.data(Qt.ItemDataRole.UserRole)["copies"]), "Play"
+        elif self.stack.currentWidget() is self.apps_page:         # Utilities › By application
+            on, text = self._app_disk() is not None, "Play"
         elif not chosen:
             on, text = False, "Play"
         elif all(it.type == "Module" for it in chosen):
@@ -8679,6 +8944,11 @@ class MainWindow(QMainWindow):
         the emulator."""
         if self.stack.currentWidget() is self.fav_view:       # Favourites › Games
             self._play_fav_game(self.fav_view.currentIndex())
+            return
+        if self.stack.currentWidget() is self.apps_page:      # Utilities › By application
+            c = self._app_disk()
+            if c is not None:
+                self.play_in_emulator([c["mid"]])
             return
         if self.stack.currentWidget() is self.games_page:     # Games › Games
             idx = self.games_view.currentIndex()
@@ -8802,7 +9072,7 @@ class MainWindow(QMainWindow):
         self.more_menu.exec(self.more_btn.mapToGlobal(QPoint(0, self.more_btn.height() + 2)))
 
     def set_filter(self, key):
-        if key == "games" and self.filter != "games":
+        if key in ("games", "utils") and self.filter != key:
             self.view_games.setChecked(True)      # the Games chip opens the list of every game
         self.filter = key
         self.chips[key][0].setChecked(True)
@@ -10359,9 +10629,18 @@ class MainWindow(QMainWindow):
         self.tunes_from.setVisible(music_view and self.tune_view and self._fill_tunes_from())
         favs_view = self.filter == "favs" and bool(self.fav_games)
         games_filter = self.filter == "games" and bool(self.all_items)
+        apps_filter = self.filter == "utils" and bool(self.all_items)
         for b in (self.view_items, self.view_games):
-            b.setVisible(favs_view or games_filter)
-        if games_filter:
+            b.setVisible(favs_view or games_filter or apps_filter)
+        if apps_filter:
+            if self.all_apps is None:
+                self._build_apps()
+            self.view_games.setText(f"By application  {len(self.all_apps):,}")
+            self.view_items.setText(f"By disk  {len(shown):,}")
+            self.view_items.setToolTip("The disks and archives that are utilities or applications")
+            self.view_games.setToolTip("The well-known applications you have, found by their program files: one "
+                                       "row each, with every disk and hard disk they are on")
+        elif games_filter:
             if self.all_games is None:
                 self._build_all_games()
             self.view_games.setText(f"By game  {len(self.all_games):,}")
@@ -10389,6 +10668,8 @@ class MainWindow(QMainWindow):
             self._fill_fav_games(text)
         elif games_filter and self.view_games.isChecked():
             self._fill_all_games(text)
+        elif apps_filter and self.view_games.isChecked():
+            self._fill_apps(text)
         elif not shown and text and self.filter != "all":
             self.message.setText(f"No {label.lower()} among the items that match “{text}”.")
             self.stack.setCurrentWidget(self.message)

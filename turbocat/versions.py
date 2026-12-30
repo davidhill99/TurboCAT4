@@ -81,7 +81,7 @@ def mark(items, cat):
     Spare copies (exact duplicates) are left out: they already show as one."""
     groups = {}
     for it in items:
-        if it.spare_of:
+        if it.spare_of or getattr(it, "type", "") == "HDF":     # two drives called Work.hdf aren't versions
             continue
         it.version_key = version_key(name_of(it))
         if it.version_key:
