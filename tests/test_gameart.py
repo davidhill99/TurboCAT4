@@ -107,6 +107,27 @@ class MatchTest(unittest.TestCase):
             self.assertIsNone(self.box(title), title)
 
 
+class FolderNamesTest(unittest.TestCase):
+    def test_run_together_names(self):
+        from turbocat import ags
+        for name, want in (("SuperfrogDemoCUAmiga", "Superfrog Demo CU Amiga"), ("SuperfrogCD32", "Superfrog CD32"),
+                           ("AlienBreed3DDemo", "Alien Breed 3D Demo"), ("Zool2AGA", "Zool 2 AGA"),
+                           ("Might&Magic3De", "Might & Magic 3 De"), ("McDonaldLand", "McDonald Land"),
+                           ("Pang", "Pang"), ("1943", "1943"), ("R-Type", "R-Type"), ("Has Spaces2", "Has Spaces2")):
+            self.assertEqual(ags.spaced(name), want)
+
+    def test_versions_and_demos_are_one_game_and_the_game_comes_first(self):
+        from turbocat import library
+
+        def entry(title, where):
+            return {"title": title, "kind": "WHDLoad", "name": title, "item": None, "where": where,
+                    "info": {}, "picture": ""}
+        got = library.merge([entry("Superfrog Demo The One", "A"), entry("Superfrog CD32", "B"),
+                             entry("Demo Disk One", "A")])
+        self.assertEqual([g["title"] for g in got], ["Demo Disk One", "Superfrog CD32"])
+        self.assertEqual(len(got[1]["copies"]), 2)
+
+
 class WhatIsAGameTest(unittest.TestCase):
     def classify(self, *disks):
         with tempfile.TemporaryDirectory() as t:

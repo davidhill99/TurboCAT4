@@ -23,7 +23,7 @@ PNG = b"\x89PNG\r\n\x1a\n"
 # "FilesUS" run two together.
 _LANG = r"(us|uk|eng?|de|ger|fr|it|es|sp|pl|fi|se|dk|nl|no|cz|gr|tr|hu)"
 _FORMAT = (r"(aa|aga|ocs|ecs|ntsc|pal|ngc|cd|cd32|cdtv|image|files?|fst|fast|slow|lw|ddisk|[1-9]dsk|"
-           r"[1-9]disk|512k|1mb|[12]mb|prerel|beta|hack|le|rtg|hd|floppy)")
+           r"[1-9]disk|512k|1mb|[12]mb|low ?mem|chip|mt32|censored|prerel|beta|hack|le|rtg|hd|floppy)")
 _TAGS = re.compile(rf"\s+({_FORMAT}{_LANG}?|{_LANG}{_FORMAT}?)\s*$", re.I)
 _ROMAN = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7"}
 # Words that make a longer title another game (or an add-on), not the same one written in full
@@ -34,6 +34,7 @@ _SMALL = {"the", "a", "an", "and", "of", "in", "to"}
 
 def _untagged(title):
     """'Lords Of The Realm AADe' -> 'Lords Of The Realm'. Never the whole title."""
+    title = re.sub(r"(?<=\S)\s+(demos?|preview)\b.*$", "", title, flags=re.I)      # its game's box will do
     for _ in range(3):
         short = _TAGS.sub("", title)
         if short == title or len(short) < 3:

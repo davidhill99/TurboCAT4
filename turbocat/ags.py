@@ -278,6 +278,18 @@ def favourite_games(cat):
 
 # ---------------------------------------------------------------- WHDLoad folders it doesn't list
 
+_JOINS = re.compile(r"(?<=[a-z])(?=[A-Z0-9])(?<!\bMc)(?<!\sMc)|(?<=[0-9])(?=[A-Z][a-z])|(?<=[A-Z])(?=[A-Z][a-z])|"
+                    r"(?<=[0-9])(?=(?:AGA|NTSC|CD32|CDTV|CD|ECS|OCS|MT32)(?![a-z]))")
+
+
+def spaced(name):
+    """A WHDLoad folder's name as a title: 'SuperfrogDemoCUAmiga' -> 'Superfrog Demo CU Amiga',
+    'Zool2AGA' -> 'Zool 2 AGA'. A name with spaces already is left alone."""
+    if " " in name or "_" in name:
+        return name
+    return " ".join(_JOINS.sub(" ", name.replace("&", " & ")).split())
+
+
 def whd_folders(cat, mid, games=()):
     """WHDLoad game folders on a catalogued disk that its menu doesn't offer (all of them on a disk
     with no AGS2 menu), as entries of kind "WHDLoad": started from a copy of the folder by the
@@ -295,7 +307,7 @@ def whd_folders(cat, mid, games=()):
         if any("/".join(parts[i:]) in listed for i in range(len(parts))):
             continue
         slaves.setdefault(folder, name)
-    out = [{"title": posixpath.basename(folder), "kind": "WHDLoad", "name": folder, "quiet": False,
+    out = [{"title": spaced(posixpath.basename(folder)), "kind": "WHDLoad", "name": folder, "quiet": False,
             "entry": "", "picture": "", "info": {"folder": folder, "slave": slave}}
            for folder, slave in slaves.items()]
     out.sort(key=lambda e: e["title"].lower())

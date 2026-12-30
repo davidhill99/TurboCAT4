@@ -4,6 +4,7 @@ The same game in several places is one entry, which lists its copies (the Games 
 """
 import hashlib
 import os
+import re
 
 from . import ags, amigaimg, paths, pictures
 
@@ -53,6 +54,9 @@ def loose_entry(item_id, title, path, key="", line="", pic=""):
             "item_key": key, "line": line, "pic": pic}
 
 
+_DEMO = re.compile(r"\S\s+(demos?|preview)\b", re.I)
+
+
 def merge(entries):
     """One entry per game: the first copy's details, with "copies" (every copy, items before hard
     disk games, so a double-click starts the quickest) and "where" (each place, once)."""
@@ -63,7 +67,8 @@ def merge(entries):
         groups.setdefault(match_key(e["title"]), []).append(e)
     out = []
     for copies in groups.values():
-        copies.sort(key=lambda c: (c["item"] is None, c["where"].lower()))
+        # (and the game itself before a demo of it)
+        copies.sort(key=lambda c: (c["item"] is None, bool(_DEMO.search(c["title"])), c["where"].lower()))
         best = dict(copies[0])
         info = next((c["info"] for c in copies if c["info"]), {})
         best["info"] = info

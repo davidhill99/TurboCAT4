@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import (QAbstractTableModel, QIODevice, QItemSelectionModel, QModelIndex,
                             QEvent, QObject, QPoint, QRect, QRectF, QSize, QSortFilterProxyModel, Qt, QThread, QTimer,
                             QStorageInfo, QUrl, Signal)
-from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon,
+from PySide6.QtGui import (QTextOption, QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon,
                            QAction, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QAbstractItemView, QTreeView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
@@ -2519,9 +2519,10 @@ class GameWallDelegate(QStyledItemDelegate):
         p.setPen(QColor("#ffffff"))
         p.setFont(ui_font(14, QFont.Weight.Bold))
         p.save()
-        p.setClipRect(r)
-        p.drawText(r.adjusted(16, 14, -9, -40),
-                   int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop) | Qt.TextFlag.TextWordWrap, title)
+        p.setClipRect(r.adjusted(0, 0, 0, -34))
+        how = QTextOption(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        how.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)    # a long word is broken, not cut
+        p.drawText(r.adjusted(16, 14, -9, -34), title, how)
         p.restore()
         p.drawPixmap(int(r.right()) - 30, int(r.bottom()) - 30, icon("game", 20))
 
