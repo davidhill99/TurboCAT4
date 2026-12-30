@@ -22,6 +22,19 @@ KIND_ICONS = {k: ico for k, _, ico in KINDS}
 # only a file with a version in its name counts (VT is a virus killer as VT2.54, Viewtek as VT).
 _APPS = {
     "graphics": """
+ViewTek | viewtek
+FastView | fastview
+SuperView | superview
+Visage | visage
+Rend24 | rend24
+CyberShow | cybershow
+PPShow | ppshow
+MacroPaint | macropaint
+IFFMaster | iffmaster
+ImageLab | imagelab
+FontEdit | fontedit
+IconEdit | iconedit
+PicView | picview
 Deluxe Paint* | dpaint, deluxepaint
 Personal Paint | ppaint, personalpaint
 Brilliance | brilliance, truebrilliance | 100
@@ -80,6 +93,22 @@ ChaosPro | chaospro
 MandelVroom | mandelvroom
 """,
     "music": """
+OctaMED Player | octamedplayer, medplayer
+Oktalyzer | oktalyzer
+Powertracker | powertracker
+IntuiTracker | intuitracker
+QuadraPlayer | quadraplayer
+Pro-Wizard | prowizard
+PS3M | ps3m
+XModule | xmodule
+Module Master | modulemaster
+NoisePlayer | noiseplayer
+Music Mouse | musicmouse
+Perfect Sound | perfectsound
+Future Sound | futuresound
+SoundMachine | soundmachine
+FMsynth | fmsynth
+DigiBooster | digibooster, digiboosterpro
 ProTracker | protracker, pt | 60
 Noisetracker | noisetracker
 Soundtracker | soundtracker, ultimatesoundtracker
@@ -109,6 +138,17 @@ AmigaAMP | amigaamp
 PT-1210 | pt1210
 """,
     "office": """
+VisiCalc | visicalc
+TextPlus | textplus
+UEdit | uedit
+EdWord | edword, edwordpro
+MiserPrint | miserprint
+Print Studio | printstudio
+AZSpell | azspell
+AmigaSpell | amigaspell
+PhoneDir | phonedir
+MuchMore | muchmore
+bBase | bbase, bbaseii, bbaseiii
 Wordworth | wordworth
 Final Writer | finalwriter
 Final Copy | finalcopy
@@ -138,6 +178,10 @@ TextEngine | textengine
 GoldED | golded
 """,
     "code": """
+MVP-Forth | mvpforth
+JForth | jforth
+Gui4Cli | gui4cli
+BlitzBank | blitzbank
 AMOS | amos, amospro, amosprofessional, easyamos, amosprounity | 20
 Blitz Basic | blitz, blitz2, blitzbasic, blitzbasic2, amiblitz, amiblitz3 | 60
 Devpac | devpac, genam | 30
@@ -160,6 +204,23 @@ GFA BASIC | gfabasic
 ARexx | rexxmast
 """,
     "disk": """
+SuperDuper | superduper
+ABackup | abackup, abackupenglish
+KwikBackup | kwikbackup
+HDBackup | hdbackup
+RawCopy | rawcopy
+AFCopy | afcopy
+Sanity Copy | sanitycopy
+SuperLock | superlock
+DiskX | diskx
+DiskMon Pro | diskmonpro
+DirMaster | dirmaster
+DirWork | dirwork
+FileQuest | filequest
+DiskSpeed | diskspeed
+TrackDOS | trackdos
+DOS2DOS | dos2dos
+HDToolBox | hdtoolbox
 Directory Opus | directoryopus, dopus, diropus
 Disk Master | diskmaster
 X-Copy | xcopy, xcopypro, xcopyprofessional
@@ -181,6 +242,13 @@ CrossDOS | crossdos | 10
 TurboCAT | turbocat, turbocatpro, turboview | 10
 """,
     "pack": """
+UnLZX | unlzx
+GuiArc | guiarc
+Arc | arc | 30
+PKAZip | pkazip
+LhWarp | lhwarp
+MasterCrunch | mastercrunch
+PPMore | ppmore
 LhA | lha, lharc, lhx | 20
 LZX | lzx | 20
 DMS | dms, dmswin, dmspro | 15
@@ -195,6 +263,11 @@ Exotic Ripper | exoticripper
 Multi Ripper | multiripper
 """,
     "virus": """
+VirusExpert | virusexpert
+Virus Control | viruscontrol
+NoVirus | novirus
+AntiCicloVir | anticiclovir
+BootBlockChampion | bootblockchamp, bootblockchampion
 VirusX | virusx | 5
 VirusZ | virusz, viruszii, viruszapper | 10
 Virus Checker | viruschecker | 10
@@ -204,6 +277,10 @@ VT Virus Killer^ | vt, vtschutz | 60
 Master Virus Killer | mastervirkiller, mastervirus, mastervirusk, masterviruskiller | 10
 """,
     "net": """
+Access! | access! | 60
+Handshake | handshake | 40
+Mosaic | mosaic, amosaic | 100
+AirMail | airmail
 Miami | miami, miamidx | 100
 AmiTCP | amitcp
 IBrowse | ibrowse
@@ -219,6 +296,22 @@ DCTelnet | dctelnet
 AmiExpress | amiexpress
 """,
     "system": """
+MCP | mcp | 30
+MultiCX | multicx
+ToolManager | toolmanager
+ToolsDaemon | toolsdaemon
+ClassAction | classaction
+PowerSnap | powersnap | 10
+Degrader | degrader | 6
+SKick | skick | 5
+MachIII | machiii, machii
+MagiC64 | magic64
+fMSX | fmsx
+AmiCDFS | amicdfs
+QuickGrab | quickgrab | 8
+GOMF | gomf | 8
+CLImate | climate
+NewMode | newmode | 10
 SysInfo | sysinfo | 20
 AIBB | aibb
 SnoopDos | snoopdos | 10
