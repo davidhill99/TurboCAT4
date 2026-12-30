@@ -2559,6 +2559,14 @@ class GameWallDelegate(QStyledItemDelegate):
             p.setBrush(C["neutral-tint"])
             p.drawRoundedRect(QRectF(bx, by, self.BOX_W, self.BOX_H), 4, 4)
             p.drawPixmap(bx + (self.BOX_W - 24) // 2, by + (self.BOX_H - 24) // 2, icon("game", 24))
+        if library.is_demo(g["title"]):          # it may wear the full game's box: say what it is
+            tag = QRectF(bx + self.BOX_W - 52, by + self.BOX_H - 24, 46, 18)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#ff8800"))
+            p.drawRoundedRect(tag, 3, 3)
+            p.setPen(QColor("#000000"))
+            p.setFont(ui_font(10, QFont.Weight.Bold))
+            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, "DEMO")
         if CollectionGamesModel.key(g) in self.model.starred:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(C["surface"])

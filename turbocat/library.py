@@ -54,7 +54,19 @@ def loose_entry(item_id, title, path, key="", line="", pic=""):
             "item_key": key, "line": line, "pic": pic}
 
 
-_DEMO = re.compile(r"\S\s+(demos?|preview)\b", re.I)
+_DEMO = re.compile(r"(?<=\S)\s+(demos?|preview)\b.*$", re.I)
+
+
+def is_demo(title):
+    """'Superfrog Demo The One': a demo of a game, by its title ('Demo Disk One' isn't)."""
+    return bool(_DEMO.search(title))
+
+
+def group_key(title):
+    """What one entry gathers: a game's versions together, and each demo of it on its own (the
+    same demo in two places is still one)."""
+    m = _DEMO.search(title)
+    return match_key(title) + ("|" + pictures.normal(pictures.loose(m[0])) if m else "")
 
 
 def merge(entries):
@@ -64,16 +76,19 @@ def merge(entries):
     for e in entries:
         # by title alone: a loose disk counts as a game even when a menu calls it a demo
         # (Spaceballs' 9 Fingers: a set of 2 disks, and a Demo in AGS)
-        groups.setdefault(match_key(e["title"]), []).append(e)
+        groups.setdefault(group_key(e["title"]), []).append(e)
     out = []
     for copies in groups.values():
-        # (and the game itself before a demo of it)
-        copies.sort(key=lambda c: (c["item"] is None, bool(_DEMO.search(c["title"])), c["where"].lower()))
+        copies.sort(key=lambda c: (c["item"] is None, c["where"].lower()))
         best = dict(copies[0])
         info = next((c["info"] for c in copies if c["info"]), {})
         best["info"] = info
         best["kind"] = next((c["kind"] for c in copies if c["item"] is None), best["kind"])
-        best["title"] = next((c["title"] for c in copies if c["item"] is None), best["title"])
+        # its title: a hard disk menu's, else a loose copy's, else the plainest folder name
+        # ("Superfrog" rather than "Superfrog CD32")
+        best["title"] = next((c["title"] for c in copies if c["item"] is None and c["kind"] != "WHDLoad"),
+                             None) or next((c["title"] for c in copies if c["item"] is not None), None) or \
+            min((c["title"] for c in copies), key=len)
         best["copies"] = copies
         best["places"] = list(dict.fromkeys(c["where"] for c in copies))
         # its picture: the menu's own screenshot, else a loose copy's picture

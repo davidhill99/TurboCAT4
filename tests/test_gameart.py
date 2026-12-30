@@ -116,16 +116,19 @@ class FolderNamesTest(unittest.TestCase):
                            ("Pang", "Pang"), ("1943", "1943"), ("R-Type", "R-Type"), ("Has Spaces2", "Has Spaces2")):
             self.assertEqual(ags.spaced(name), want)
 
-    def test_versions_and_demos_are_one_game_and_the_game_comes_first(self):
+    def test_versions_are_one_game_and_each_demo_has_its_own_place(self):
         from turbocat import library
 
         def entry(title, where):
             return {"title": title, "kind": "WHDLoad", "name": title, "item": None, "where": where,
                     "info": {}, "picture": ""}
-        got = library.merge([entry("Superfrog Demo The One", "A"), entry("Superfrog CD32", "B"),
-                             entry("Demo Disk One", "A")])
-        self.assertEqual([g["title"] for g in got], ["Demo Disk One", "Superfrog CD32"])
-        self.assertEqual(len(got[1]["copies"]), 2)
+        got = library.merge([entry(t, w) for t, w in (
+            ("Superfrog CD32", "A"), ("Superfrog", "B"), ("Superfrog Demo The One", "A"),
+            ("Superfrog Demo The One", "B"), ("Superfrog Demo CU Amiga", "A"), ("Demo Disk One", "A"))])
+        self.assertEqual({g["title"]: len(g["copies"]) for g in got}, {
+            "Superfrog": 2, "Superfrog Demo The One": 2, "Superfrog Demo CU Amiga": 1, "Demo Disk One": 1})
+        self.assertEqual([library.is_demo(t) for t in ("Superfrog Demo The One", "Superfrog", "Demo Disk One",
+                                                       "Demolition")], [True, False, False, False])
 
 
 class WhatIsAGameTest(unittest.TestCase):
