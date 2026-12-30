@@ -8,7 +8,7 @@ can search your whole collection on the Amiga itself, real or emulated.**
 TurboCAT is the revival of TurboCAT and TurboCAT-Pro, an Amiga disk cataloguer from 1994–1996 by
 David Hill. Version 4 continues the original numbering.
 
-> **Beta.** This is a public test release (4.0.0-beta.4). Reports of what works and what
+> **Beta.** This is a public test release (4.0.0-beta.5). Reports of what works and what
 > doesn't are very welcome: Help › Report a problem… in TurboCAT, or tcpturbocat@gmail.com.
 
 ## What it does
@@ -18,6 +18,9 @@ David Hill. Version 4 continues the original numbering.
   archives are opened too.
 - **Finds anything:** every file, disk name and WHDLoad game, instantly. Show in folder picks out the
   file; Where I keep it notes which box the real floppy is in.
+- **Your games and applications, one by one:** every game with its box or title screen, and the
+  well-known applications with their own Workbench icons, each with where your copies are, on
+  floppies, in archives or inside hard disk images. See how many of the 100 best-known games you have.
 - **Checks your disks:** damaged disks, suspicious bootblocks (the behaviour of bootblock viruses) and
   duplicates. Duplicates are only hidden, never deleted.
 - **Recognises them:** games, demos, utilities and magazine coverdisks by their checksums (TOSEC

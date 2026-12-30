@@ -7,6 +7,10 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
+Nothing yet.
+
+## 4.0.0-beta.5 — your applications, and the 100 best-known games (30 December 2026)
+
 - **The 100 best-known Amiga games.** Games › By game has a Show box: All my games, or 100 best-known, which shows how many of them you have ("you have 63 of 100"), in order, with the ones you don't have greyed. It works with either Pictures view and with the search. The list comes with TurboCAT, so it needs no internet or account. It is made from Wikidata, which is in the public domain, by how many languages Wikipedia covers each game in: how widely known a game is, not how good. TurboCAT only lists the games you are missing; it doesn't fetch them.
 - **Your applications, wherever they are.** Utilities now has By application beside By disk: about 280 well-known Amiga applications (Deluxe Paint, ProTracker, Directory Opus, Scala, X-Copy...) are looked for by their program files, on utility and cover disks, inside archives and on hard disk images. The panel lists its versions and every copy, with Play for a disk and Show to go to it. Show only graphics, music, office, programming and so on, or search. Main versions of Deluxe Paint are kept apart. They are shown as a wall of large pictures: each program's own Workbench icon, read from your disks in the background (on Workbench 1.3's blue or 2.0's grey, as it looked); one with no icon has a plain tile with its initials.
 - **NewIcons are read.** These colour icons of the 1990s keep their real picture in the icon's text, so TurboCAT showed the plain stand-in.
@@ -17,6 +21,8 @@ What changed in each release, newest first. Work not yet in a numbered release i
 - **Fixed: SimCity 2000 was taken for SimCity** (and Gunship 2000 for Gunship): the 2000 was read as a year. They are now games of their own in By game, with their own pictures and details. Rick Dangerous 2.5 is no longer counted as a copy of Rick Dangerous either.
 
 ## 4.0.0-beta.4 — box art, and TurboView opens big lists quickly (28 December 2026)
+
+Not published: a crash turned up in testing (fixed in beta 5), so its changes came out with beta 5.
 
 - **Box art.** Games › By game has a Pictures switch: Title screens (the list as before) or Box art, a wall of game boxes. The covers come from the collection Find pictures online already uses, by each game's title, as you scroll to them, and are kept; a game with no cover shows its title screen. A game nobody has a picture of gets a plain box with its title. No account is needed, and it asks first if you haven't said yes to looking online. TurboCAT remembers which you chose.
 - **Shortened titles find their pictures.** Hard disk menus cut titles short and add tags ("Lords Of The Realm AADe", "Secret Of Monkey Isl. Es", "James Pond 2 Robocod CD32"). They are now matched to the full title: on a collection with AmigaVision and AGS, the games with a box went from about 2,000 of 4,900 to about 3,200. Where two games could be meant, or it might be a sequel, neither is used.

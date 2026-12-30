@@ -1,16 +1,24 @@
-**TurboCAT 4, fourth test release**: the 1994–96 Amiga disk cataloguer, back for
+**TurboCAT 4, fifth test release**: the 1994–96 Amiga disk cataloguer, back for
 Windows, macOS and Linux, with TurboView to search your collection on a real or emulated Amiga.
 
-## New in beta 4
+## New in beta 5
 
-- **Box art**: in Games › By game, choose Box art for a wall of game boxes, fetched as you scroll. Choose
-  a game to see its box, title screen and an in-game shot. No account needed.
-- **A tidier Games list**: copy and utility disks no longer get in, and games such as Magic Pockets
-  are no longer left out.
-- **TurboView opens big collections much sooner, and says what it's doing**: with thousands of disks its
-  window sat empty while it read the list. Now the first disks show quickly, the bottom line shows how
-  far a search has got, and typing, a click or a key stops it.
-- **Searching every file name** in TurboView shows its progress and takes about half the time.
+- **Your applications, wherever they are**: Utilities › By application finds about 280 well-known Amiga
+  programs (Deluxe Paint, AMOS, ProTracker, Directory Opus…) by their program files, on utility and cover
+  disks, in archives and inside hard disk images. Each is shown with its own Workbench icon, its versions and
+  where every copy is.
+- **The 100 best-known Amiga games**: see how many you have, in Games › By game. No internet needed.
+- **Box art**: choose Box art there for a wall of game boxes, fetched as you scroll. Choose a game to see its
+  box, title screen and an in-game shot. No account needed.
+- **A tidier Games list**: copy and utility disks no longer get in, games such as Magic Pockets are no longer
+  left out, and SimCity 2000 is no longer mixed up with SimCity.
+- **TurboView opens big collections much sooner, and says what it's doing**: the first disks show quickly,
+  the bottom line shows how far a search has got, and typing, a click or a key stops it. Searching every
+  file name shows its progress and takes about half the time.
+- **Fixed**: TurboCAT could close without a word when you chose a game, at some window sizes; and two hard
+  disk images with the same file name are no longer shown as one.
+
+Beta 4 was never published; its changes are in this list.
 
 ## New in beta 3 (27 December)
 
