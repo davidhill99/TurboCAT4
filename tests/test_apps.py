@@ -4,10 +4,12 @@ import sys
 import tempfile
 import types
 import unittest
+import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from turbocat import apps, versions            # noqa: E402
+from turbocat import apps, scanner, versions, wbicon            # noqa: E402
 from turbocat.catalogue import Catalogue       # noqa: E402
 
 
@@ -92,6 +94,39 @@ class Finding(unittest.TestCase):
     def test_items_left_out(self):
         self.cat.add_media(rec("/a/Game.adf", [("DPaint", 200000)]), number=3)
         self.assertEqual(self.find(), {})
+
+
+class Icons(unittest.TestCase):
+    def test_read_from_a_disk_and_a_disk_in_a_zip(self):
+        from test_repair import make_adf
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(apps, "ICON_DIR", os.path.join(d, "icons")):
+            tool, program = wbicon.tool_icon(), b"\0\0\x03\xf3" + bytes(range(256)) * 90
+            folder = os.path.join(d, "Amiga")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "A.adf"), "wb") as f:
+                f.write(make_adf("One", {"DPaint": program, "DPaint.info": tool, "X-Copy": program,
+                                         "SysInfo": program, "SysInfo.info": b"not an icon"}))
+            with zipfile.ZipFile(os.path.join(folder, "B.zip"), "w") as z:
+                z.writestr("B.adf", make_adf("Two", {"SnoopDos": program, "snoopdos.info": tool}))
+            cat = Catalogue(os.path.join(d, "c.db"))
+            scanner.scan([folder], cat, progress=lambda *a: None)
+            items = {r["id"]: (r["source"], r["source"], False)
+                     for r in cat.db.execute("SELECT id, source FROM media WHERE parent_id IS NULL")}
+            rows = {r["title"]: r for r in apps.find(cat, items)}
+            self.assertEqual(sorted(rows), ["Deluxe Paint", "SnoopDos", "SysInfo", "X-Copy"])
+            wanted = [(t, apps.icon_sources(cat, r)) for t, r in rows.items()]
+            self.assertEqual([t for t, w in wanted if not w], ["X-Copy"])
+            cat.db.close()
+            got = {}
+            apps.read_icons(wanted, got.__setitem__)
+            self.assertEqual({t: bool(p) for t, p in got.items()},
+                             {"Deluxe Paint": True, "SnoopDos": True, "SysInfo": False, "X-Copy": False})
+            with open(got["Deluxe Paint"], "rb") as f:
+                self.assertEqual(f.read(4), b"\x89PNG")
+            again = {}                            # kept: the disk isn't read twice
+            with mock.patch.object(apps.pictures, "read_from", side_effect=AssertionError):
+                apps.read_icons([w for w in wanted if w[0] == "Deluxe Paint"], again.__setitem__)
+            self.assertEqual(again["Deluxe Paint"], got["Deluxe Paint"])
 
 
 class HardDisks(unittest.TestCase):

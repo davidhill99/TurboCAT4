@@ -4,10 +4,16 @@ inside archives and on hard disk images (Utilities › By application).
 They are found by the names of their program files, so an application is found on a disk whose own
 name says nothing of it. Only the applications listed here are looked for: every program with an
 icon would bury Deluxe Paint under fonts, preferences and picture viewers."""
+import contextlib
+import hashlib
 import os
 import re
 
+from . import ags, amigaimg, paths, pictures
 from .pictures import clean_title
+
+ICON_DIR = os.path.join(paths.cache_dir(), "app icons")
+TRIES = 6                      # copies whose icon is tried, when the first ones can't be read
 
 KINDS = (("graphics", "Graphics", "magazine"), ("3d", "3D and video", "magazine"),
          ("music", "Music", "music"), ("office", "Office and publishing", "folder"),
@@ -476,3 +482,92 @@ def where_text(row):
     disks = len({c["media"] for c in row["copies"] if not c["hard"]})
     bits = ([f"{disks:,} disks" if disks > 1 else next(c["where"] for c in row["copies"] if not c["hard"])] if disks else []) + hard
     return " · ".join(bits[:3]) + (f" +{len(bits) - 3} more" if len(bits) > 3 else "")
+
+
+# ---------------------------------------------------------------- their Workbench icons
+
+def icon_sources(cat, row):
+    """Where an application's own Workbench icon is: [(rows down to its disk, the .info file)], hard
+    disk images first (they have the colourful ones). [] when no copy has an icon."""
+    out = []
+    for c in sorted(row["copies"], key=lambda c: not c["hard"]):
+        name = c["path"].replace("\\", "/").rsplit("/", 1)[-1].rsplit(":", 1)[-1] + ".info"
+        want = c["path"].lower() + ".info"
+        hit = next((f["path"] for f in cat.db.execute(
+            "SELECT path FROM files WHERE name = ? COLLATE NOCASE AND media_id = ?", (name, c["media"]))
+            if f["path"].replace("\\", "/").lower() == want), None)
+        if hit is not None:
+            out.append((pictures.chain_to(cat, c["media"]), hit))
+            if len(out) == TRIES:
+                break
+    return out
+
+
+def _tile(img):
+    """A classic icon as it looked: on Workbench 1.3's blue or 2.0's grey, with some room round it
+    and its tall pixels (640x256 screens) made square. Colourful GlowIcons keep their own edges."""
+    if isinstance(img, bytes):                     # an OS4 icon is a PNG already
+        return img
+    if not img.note.startswith("Workbench"):
+        return amigaimg.write_png(img)
+    old = img.note == "Workbench 1.3"
+    if old or img.width > img.height * 1.6:
+        img = amigaimg.scale(img, 1, 2)
+    back = bytes((0, 85, 170, 255) if old else (149, 149, 149, 255))
+    side = max(img.width, img.height) + 12
+    left, top = (side - img.width) // 2, (side - img.height) // 2
+    out = bytearray(back * (side * side))
+    for y in range(img.height):
+        for x in range(img.width):
+            i = (y * img.width + x) * 4
+            if img.rgba[i + 3]:
+                o = ((y + top) * side + x + left) * 4
+                out[o:o + 4] = img.rgba[i:i + 4]
+    return amigaimg.write_png(amigaimg.Image(side, side, bytes(out), img.planes, img.note))
+
+
+def icon_path(title, sources):
+    """Where its icon is kept once read."""
+    key = "|".join([title] + [f"{chain[0]['source']}|{chain[-1]['inner_path']}|{path}" for chain, path in sources[:1]])
+    return os.path.join(ICON_DIR, hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:20] + ".png")
+
+
+def read_icons(wanted, done, stop=lambda: False):
+    """Read icons: wanted is [(title, icon_sources)]; done(title, file or "") after each. A hard disk
+    image is opened once for them all."""
+    os.makedirs(ICON_DIR, exist_ok=True)
+    with contextlib.ExitStack() as stack:
+        opened = {}
+
+        def read(chain, path):
+            if len(chain) > 1 or chain[0]["kind"] != "hdf":
+                return pictures.read_from(chain, path)
+            source = chain[0]["source"]
+            if source not in opened:
+                opened[source] = None              # (an image that can't be opened is tried once)
+                opened[source] = stack.enter_context(ags.open_image(source))
+            if opened[source] is None:
+                raise OSError(source)
+            return opened[source](path)
+
+        for title, sources in wanted:
+            if stop():
+                return
+            target, found = icon_path(title, sources), ""
+            if os.path.exists(target):
+                done(title, target)
+                continue
+            for chain, path in sources:
+                try:
+                    img = amigaimg.decode_icon(read(chain, path))
+                    if img is None:
+                        continue
+                    data = _tile(img)
+                    with open(target + ".part", "wb") as f:
+                        f.write(data)
+                    os.replace(target + ".part", target)
+                    found = target
+                    break
+                except Exception:                  # a damaged disk, or one that has moved: the next copy
+                    continue
+            done(title, found)

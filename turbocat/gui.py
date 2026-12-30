@@ -2626,9 +2626,27 @@ class GameWallDelegate(QStyledItemDelegate):
 
 class AppsModel(QAbstractTableModel):
     """Utilities › By application: each well-known application the collection has (apps.py)."""
+    want = Signal()                   # icons are needed: the window reads them (AppIconReader)
+
     def __init__(self):
         super().__init__()
         self.rows = []
+        self.icons = {}               # title -> its icon's file, "" if it has none
+        self.queue = []
+
+    def icon(self, title):
+        """Its Workbench icon: the file, "" if it has none, None while it is being read."""
+        got = self.icons.get(title)
+        if got is None and title not in self.queue:
+            self.queue.append(title)
+            self.want.emit()
+        return got
+
+    def icon_read(self, title, path):
+        self.icons[title] = path
+        for n, g in enumerate(self.rows):
+            if g["title"] == title:
+                self.dataChanged.emit(self.index(n, 0), self.index(n, 0))
 
     def set_rows(self, rows):
         self.beginResetModel()
@@ -2652,11 +2670,28 @@ class AppsModel(QAbstractTableModel):
         return None
 
 
+class AppIconReader(QThread):
+    """Reads applications' Workbench icons from the disks they are on (apps.read_icons)."""
+    got = Signal(str, str)
+
+    def __init__(self, wanted):
+        super().__init__()
+        self.wanted, self.stopping = wanted, False
+
+    def run(self):
+        apps.read_icons(self.wanted, self.got.emit, stop=lambda: self.stopping)
+
+
 class AppRowDelegate(QStyledItemDelegate):
-    """Utilities › By application: what it is for, its name, its versions, and where it is."""
+    """Utilities › By application: its Workbench icon (or its initials), its name, what it is for,
+    its versions, and where it is."""
     PAD, SLOT, ROW_H = 12, 44, 58
     TONES = {"graphics": "#7a3b69", "3d": "#4a4e8c", "music": "#2f6b4f", "office": "#1d4f91", "code": "#30606b",
              "disk": "#8a4b1f", "pack": "#5b5b2e", "virus": "#8c2f39", "net": "#2b6a8a", "system": "#555b66"}
+
+    def __init__(self, model, parent=None):
+        super().__init__(parent)
+        self.model = model
 
     def sizeHint(self, opt, index):
         return QSize(400, self.ROW_H)
@@ -2674,14 +2709,19 @@ class AppRowDelegate(QStyledItemDelegate):
         p.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
         if selected:
             p.fillRect(r.left(), r.top(), 3, r.height(), C["accent"])
-        # its first letters on the colour of its kind
+        # its icon, else its first letters on the colour of its kind
         box = QRectF(r.left() + self.PAD, r.top() + (r.height() - self.SLOT) / 2, self.SLOT, self.SLOT)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(self.TONES[g["kind"]]))
-        p.drawRoundedRect(box, 6, 6)
-        p.setPen(QColor("#ffffff"))
-        p.setFont(ui_font(15, QFont.Weight.Bold))
-        p.drawText(box, Qt.AlignmentFlag.AlignCenter, app_letters(g["title"]))
+        path = self.model.icon(g["title"])
+        pm = thumb(path, self.SLOT, self.SLOT) if path else None
+        if pm is not None:
+            p.drawPixmap(int(box.x() + (self.SLOT - pm.width()) / 2), int(box.y() + (self.SLOT - pm.height()) / 2), pm)
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(self.TONES[g["kind"]]))
+            p.drawRoundedRect(box, 6, 6)
+            p.setPen(QColor("#ffffff"))
+            p.setFont(ui_font(15, QFont.Weight.Bold))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, app_letters(g["title"]))
         x = box.right() + 14
         f1, f2, f3 = ui_font(14, QFont.Weight.Medium), data_font(12), ui_font(12)
         fm1, fm2, fm3 = QFontMetrics(f1), QFontMetrics(f2), QFontMetrics(f3)
@@ -2727,6 +2767,9 @@ class AppCard(QWidget):
         for w in (self.kicker, self.title, self.line):
             w.setTextFormat(Qt.TextFormat.PlainText)
             v.addWidget(w)
+        self.icon = QLabel()
+        self.icon.hide()
+        v.insertWidget(0, self.icon)
         self.head = QLabel("")
         self.head.setFont(ui_font(12, QFont.Weight.DemiBold))
         self.head.setObjectName("muted")
@@ -2737,7 +2780,15 @@ class AppCard(QWidget):
         v.addLayout(self.copies)
         v.addStretch(1)
 
-    def show_app(self, g, on_play, on_show):
+    def set_icon(self, path):
+        pm = thumb(path, 96, 96) if path else None
+        self.icon.setVisible(pm is not None)
+        if pm is not None:
+            self.icon.setPixmap(pm)
+
+    def show_app(self, g, on_play, on_show, icon=""):
+        self.app = g
+        self.set_icon(icon)
         self.kicker.setText(apps.KIND_NAMES[g["kind"]].upper())
         self.title.setText(g["title"])
         v = g["versions"]
@@ -3391,9 +3442,9 @@ class DetailsPanel(QFrame):
         self.stack.addWidget(ascroll)
         self.app_page = ascroll
 
-    def show_app(self, g, on_play, on_show):
+    def show_app(self, g, on_play, on_show, icon=""):
         """Utilities › By application: the chosen application, and each copy of it."""
-        self.app_card.show_app(g, on_play, on_show)
+        self.app_card.show_app(g, on_play, on_show, icon)
         self.stack.setCurrentWidget(self.app_page)
 
     def show_game(self, g, picture, on_play, on_show):
@@ -7697,8 +7748,12 @@ class MainWindow(QMainWindow):
         av.setModel(self.apps_model)
         av.setFrameShape(QFrame.Shape.NoFrame)
         av.setUniformItemSizes(True)
-        av.setItemDelegate(AppRowDelegate(av))
+        av.setItemDelegate(AppRowDelegate(self.apps_model, av))
         av.setAccessibleName("Applications")
+        self.app_icon_reader = None
+        self.app_icon_timer = QTimer(self, singleShot=True, interval=60)
+        self.app_icon_timer.timeout.connect(self._read_app_icons)
+        self.apps_model.want.connect(lambda: self.app_icon_timer.start())
         av.selectionModel().currentRowChanged.connect(self._app_changed)
         self.apps_page = QWidget()
         ap = QVBoxLayout(self.apps_page)
@@ -8515,6 +8570,7 @@ class MainWindow(QMainWindow):
                 items[it.id] = (library.disk_name(it.path) if it.type == "HDF" else _title_line(it),
                                 it.path, it.type == "HDF")
         self.all_apps = apps.find(self.cat, items)
+        self.apps_model.icons = {t: p for t, p in self.apps_model.icons.items() if p}    # look again for the rest
 
     def _fill_apps(self, text):
         words, kind = search_words(text), self.apps_kind.currentData()
@@ -8536,8 +8592,37 @@ class MainWindow(QMainWindow):
         g = current.data(Qt.ItemDataRole.UserRole) if current.isValid() else None
         if g is None:
             return
-        self.details.show_app(g, lambda c: self.play_in_emulator([c["mid"]]), self._show_app_copy)
+        self.details.show_app(g, lambda c: self.play_in_emulator([c["mid"]]), self._show_app_copy,
+                              self.apps_model.icon(g["title"]))
         self._update_play_top()
+
+    def _read_app_icons(self):
+        """Read the Workbench icons the list is waiting for, in the background."""
+        if self.closing:
+            return
+        if self.app_icon_reader is not None and self.app_icon_reader.isRunning():
+            self.app_icon_timer.start(150)
+            return
+        titles, self.apps_model.queue = self.apps_model.queue, []
+        by_title = {g["title"]: g for g in self.all_apps or []}
+        wanted = []
+        for t in titles:
+            sources = apps.icon_sources(self.cat, by_title[t]) if t in by_title else []
+            if sources:
+                wanted.append((t, sources))
+            else:
+                self._app_icon_read(t, "")
+        if not wanted:
+            return
+        self.app_icon_reader = AppIconReader(wanted)
+        self.app_icon_reader.got.connect(self._app_icon_read)
+        self.app_icon_reader.start()
+
+    def _app_icon_read(self, title, path):
+        self.apps_model.icon_read(title, path)
+        card = self.details.app_card
+        if path and getattr(card, "app", None) is not None and card.app["title"] == title:
+            card.set_icon(path)
 
     def _show_app_copy(self, c):
         """The disk a copy is on, in the list of every item."""
@@ -10400,7 +10485,7 @@ class MainWindow(QMainWindow):
             self.live_loader.wait(30000)     # reading it while a scan runs (_live_reload)
         if self.details.games_reader is not None:
             self.details.games_reader.wait(30000)   # a hard disk's list of games (DiskGamesReader)
-        for t in (self.shot_reader, self.art_reader):       # pictures for Games › By game
+        for t in (self.shot_reader, self.art_reader, self.app_icon_reader):     # pictures for the lists
             if t is not None and t.isRunning():
                 t.stopping = True
                 t.wait(15000)

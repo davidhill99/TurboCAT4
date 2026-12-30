@@ -502,8 +502,8 @@ def measure_music(cat, progress=None, stop=lambda: False):
     return {"measured": done}
 
 
-def extract_file(cat, media_id, path):
-    """The contents of one file inside a catalogued disk or archive."""
+def chain_to(cat, media_id):
+    """The catalogue's rows from the item on this computer down to one disk inside it."""
     chain = []
     m = cat.media_by_id(media_id)
     while m is not None:
@@ -511,12 +511,21 @@ def extract_file(cat, media_id, path):
         m = cat.media_by_id(m["parent_id"]) if m["parent_id"] else None
     if not chain:
         raise ValueError("the disk is no longer in the catalogue; rescan it")
-    chain.reverse()
+    return chain[::-1]
+
+
+def extract_file(cat, media_id, path):
+    """The contents of one file inside a catalogued disk or archive."""
+    return read_from(chain_to(cat, media_id), path)
+
+
+def read_from(chain, path):
+    """extract_file, given the rows (chain_to): it needs no catalogue, so any thread can."""
     if len(chain) == 1 and chain[0]["kind"] == "hdf":      # many GB: only that file is read
         from . import ags
         with ags.open_image(chain[0]["source"]) as read:
             return read(path)
-    data = _container_data(cat, chain)
+    data = _container_data(None, chain)
     for fe in _files_in(chain[-1]["kind"], data, chain[-1]["source"]):
         if fe.path == path and fe.read:
             return fe.read()
