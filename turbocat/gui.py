@@ -1167,6 +1167,19 @@ class WrapLabel(QLabel):
         self._fit()
 
 
+class SteadyScrollArea(QScrollArea):
+    """A scroll area that always keeps room for its scroll bar, and shows the bar only when there is
+    something to scroll. With a bar that comes and goes, wrapped text could fit without it and not
+    with it: Qt then added and removed it without end, inside itself, until TurboCAT crashed."""
+
+    def __init__(self):
+        super().__init__()
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        bar = self.verticalScrollBar()
+        bar.setEnabled(False)
+        bar.rangeChanged.connect(lambda low, high: bar.setEnabled(high > low))
+
+
 def _home_short(path):
     """The path with the home folder written as ~ (~/Dropbox/AMIGA)."""
     home = os.path.expanduser("~")
@@ -1843,7 +1856,7 @@ class AddDisksDialog(QDialog):
         self.list_box.setAlignment(Qt.AlignmentFlag.AlignTop)
         holder = QWidget()
         holder.setLayout(self.list_box)
-        scroll = QScrollArea()
+        scroll = SteadyScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidget(holder)
@@ -3350,7 +3363,7 @@ class DetailsPanel(QFrame):
         v.insertWidget(5, self.about_box)
         v.insertLayout(6, grid)
         v.addStretch(1)
-        scroll = QScrollArea()
+        scroll = SteadyScrollArea()
         scroll.setObjectName("detailsScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -3360,7 +3373,7 @@ class DetailsPanel(QFrame):
         self.page = scroll
         # Games › By game: a game, rather than the disk it is on
         self.game_card = GameCard()
-        gscroll = QScrollArea()
+        gscroll = SteadyScrollArea()
         gscroll.setObjectName("detailsScroll")
         gscroll.setWidgetResizable(True)
         gscroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -3369,7 +3382,7 @@ class DetailsPanel(QFrame):
         self.stack.addWidget(gscroll)
         self.game_page = gscroll
         self.app_card = AppCard()
-        ascroll = QScrollArea()
+        ascroll = SteadyScrollArea()
         ascroll.setObjectName("detailsScroll")
         ascroll.setWidgetResizable(True)
         ascroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -6135,7 +6148,7 @@ class SetupDialog(QDialog):
         v.addWidget(self.head)
         self.sub = _wrap_label("", ui_font(13), "muted")
         v.addWidget(self.sub)
-        self.area = QScrollArea()
+        self.area = SteadyScrollArea()
         self.area.setWidgetResizable(True)
         self.area.setFrameShape(QFrame.Shape.NoFrame)
         v.addWidget(self.area, 1)
@@ -6725,7 +6738,7 @@ class RealAmigaDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 14)
         outer.setSpacing(8)
-        area = QScrollArea()
+        area = SteadyScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.Shape.NoFrame)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -6954,7 +6967,7 @@ class PrivacyDialog(QDialog):
         head = QLabel("Privacy")
         head.setFont(ui_font(20, QFont.Weight.Bold))
         v.addWidget(head)
-        area = QScrollArea()
+        area = SteadyScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.Shape.NoFrame)
         self.text = QLabel(privacy.rich_text(C["accent"].name()))
@@ -8443,6 +8456,9 @@ class MainWindow(QMainWindow):
         if not self.art_reader.ok:
             # no internet: try again in a minute, rather than at every redraw
             self.art_wait = True
+            if self.stack.currentWidget() is self.games_page and model.boxes:
+                self.result_label.setText("Can't reach the online picture collection just now: "
+                                          "trying again in a minute")
             self.games_model.art_queue = []
             QTimer.singleShot(60000, self._art_retry)
             return
@@ -9612,7 +9628,7 @@ class MainWindow(QMainWindow):
             bl.addSpacing(4)
             checks.append((cb, path, size))
         if n > 8:
-            area = QScrollArea()
+            area = SteadyScrollArea()
             area.setWidget(boxes)
             area.setWidgetResizable(True)
             area.setMinimumHeight(220)
@@ -10900,6 +10916,7 @@ class MainWindow(QMainWindow):
                                              margin: 2px; }}
             QScrollBar::handle:vertical {{ background: {c['line']}; border-radius: 4px; min-height: 30px;
                                            margin: 2px; }}
+            QScrollBar::handle:vertical:disabled {{ background: transparent; }}
             QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
             QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
                 """ + TIP_STYLE)

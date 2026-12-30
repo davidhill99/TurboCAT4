@@ -652,15 +652,23 @@ def _cached_json(path, url, max_age_days=30, stop=lambda: False):
         pass
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     chunks = []
-    with urllib.request.urlopen(req, timeout=20) as r:
-        while True:                         # a few MB: read in pieces so Stop works
-            if stop():
-                raise Stopped()
-            chunk = r.read(1 << 16)
-            if not chunk:
-                break
-            chunks.append(chunk)
-    data = json.loads(b"".join(chunks))
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            while True:                         # a few MB: read in pieces so Stop works
+                if stop():
+                    raise Stopped()
+                chunk = r.read(1 << 16)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        data = json.loads(b"".join(chunks))
+    except (OSError, ValueError):
+        try:                                    # an old list is far better than none
+            with open(path) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            pass
+        raise
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".part", "w") as f:
         json.dump(data, f)
