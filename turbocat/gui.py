@@ -2671,21 +2671,56 @@ class AppsModel(QAbstractTableModel):
 
 
 class AppIconReader(QThread):
-    """Reads applications' Workbench icons from the disks they are on (apps.read_icons)."""
+    """Reads applications' Workbench icons from the disks they are on (apps.read_icons), all of them
+    in one go, those on show first."""
     got = Signal(str, str)
 
     def __init__(self, wanted):
         super().__init__()
-        self.wanted, self.stopping = wanted, False
+        self.wanted, self.stopping = dict(wanted), False
+        self.order, self.lock = list(self.wanted), threading.Lock()
+
+    def first(self, titles):
+        """These are on show now: read them next."""
+        with self.lock:
+            now = [t for t in titles if t in self.order]
+            self.order = now + [t for t in self.order if t not in now]
+
+    def _next(self):
+        while True:
+            with self.lock:
+                if not self.order:
+                    return
+                title = self.order.pop(0)
+            yield title, self.wanted[title]
 
     def run(self):
-        apps.read_icons(self.wanted, self.got.emit, stop=lambda: self.stopping)
+        apps.read_icons(self._next(), self.got.emit, stop=lambda: self.stopping)
 
 
-class AppRowDelegate(QStyledItemDelegate):
-    """Utilities › By application: its Workbench icon (or its initials), its name, what it is for,
-    its versions, and where it is."""
-    PAD, SLOT, ROW_H = 12, 44, 58
+_app_pics = {}
+
+
+def app_picture(path, size):
+    """An application's icon as a square picture this big: its pixels enlarged crisply first, then
+    fitted, so that icons of any size end up alike."""
+    if (path, size) not in _app_pics:
+        pm = QPixmap(path)
+        if not pm.isNull():
+            by = -(-size // max(pm.width(), pm.height()))        # enough to be at least as big
+            if by > 1:
+                pm = pm.scaled(pm.width() * by, pm.height() * by, Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.FastTransformation)
+            pm = pm.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                           Qt.TransformationMode.SmoothTransformation)
+        _app_pics[(path, size)] = None if pm.isNull() else pm
+    return _app_pics[(path, size)]
+
+
+class AppWallDelegate(QStyledItemDelegate):
+    """Utilities › By application: a wall of Workbench icons, large, each with its name and where it
+    is. One with no icon has a plain tile in the colour of its kind."""
+    CELL_W, CELL_H, SLOT = 164, 190, 120
     TONES = {"graphics": "#7a3b69", "3d": "#4a4e8c", "music": "#2f6b4f", "office": "#1d4f91", "code": "#30606b",
              "disk": "#8a4b1f", "pack": "#5b5b2e", "virus": "#8c2f39", "net": "#2b6a8a", "system": "#555b66"}
 
@@ -2694,53 +2729,47 @@ class AppRowDelegate(QStyledItemDelegate):
         self.model = model
 
     def sizeHint(self, opt, index):
-        return QSize(400, self.ROW_H)
+        return QSize(self.CELL_W, self.CELL_H)
 
     def paint(self, p, opt, index):
         g = index.data(Qt.ItemDataRole.UserRole)
         if g is None:
             return
         r = opt.rect
-        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(r, C["accent-tint"] if selected else C["surface"])
-        p.setPen(QPen(C["row-line"], 1))
-        p.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
-        if selected:
-            p.fillRect(r.left(), r.top(), 3, r.height(), C["accent"])
-        # its icon, else its first letters on the colour of its kind
-        box = QRectF(r.left() + self.PAD, r.top() + (r.height() - self.SLOT) / 2, self.SLOT, self.SLOT)
+        p.fillRect(r, C["surface"])
+        if opt.state & QStyle.StateFlag.State_Selected:
+            p.setPen(QPen(C["accent"], 2))
+            p.setBrush(C["accent-tint"])
+            p.drawRoundedRect(QRectF(r).adjusted(3, 3, -3, -3), 6, 6)
+        box = QRectF(r.left() + (r.width() - self.SLOT) / 2, r.top() + 12, self.SLOT, self.SLOT)
         path = self.model.icon(g["title"])
-        pm = thumb(path, self.SLOT, self.SLOT) if path else None
+        pm = app_picture(path, self.SLOT) if path else None
         if pm is not None:
             p.drawPixmap(int(box.x() + (self.SLOT - pm.width()) / 2), int(box.y() + (self.SLOT - pm.height()) / 2), pm)
+        elif path is None:                      # still being read
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(C["neutral-tint"])
+            p.drawRoundedRect(box, 4, 4)
         else:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(self.TONES[g["kind"]]))
-            p.drawRoundedRect(box, 6, 6)
+            p.drawRoundedRect(box, 4, 4)
             p.setPen(QColor("#ffffff"))
-            p.setFont(ui_font(15, QFont.Weight.Bold))
+            p.setFont(ui_font(34, QFont.Weight.Bold))
             p.drawText(box, Qt.AlignmentFlag.AlignCenter, app_letters(g["title"]))
-        x = box.right() + 14
-        f1, f2, f3 = ui_font(14, QFont.Weight.Medium), data_font(12), ui_font(12)
-        fm1, fm2, fm3 = QFontMetrics(f1), QFontMetrics(f2), QFontMetrics(f3)
-        where = apps.where_text(g)
-        ww = min(fm3.horizontalAdvance(where) + 6, int(r.width() * 0.4))
-        right = r.right() - self.PAD - ww
-        tw = right - 16 - x
-        y = r.top() + (r.height() - fm1.height() - fm2.height()) / 2
+        f1, f2 = ui_font(13, QFont.Weight.Medium), ui_font(11)
+        fm1, fm2 = QFontMetrics(f1), QFontMetrics(f2)
+        w, y = r.width() - 14, box.bottom() + 8
         p.setFont(f1)
         p.setPen(C["ink"])
-        p.drawText(QRectF(x, y, tw, fm1.height()), Qt.AlignmentFlag.AlignLeft,
-                   fm1.elidedText(g["title"], Qt.TextElideMode.ElideRight, int(tw)))
+        p.drawText(QRectF(r.left() + 7, y, w, fm1.height()), Qt.AlignmentFlag.AlignHCenter,
+                   fm1.elidedText(g["title"], Qt.TextElideMode.ElideRight, w))
         p.setFont(f2)
         p.setPen(C["ink-muted"])
-        p.drawText(QRectF(x, y + fm1.height(), tw, fm2.height()), Qt.AlignmentFlag.AlignLeft,
-                   fm2.elidedText(apps.facts(g), Qt.TextElideMode.ElideRight, int(tw)))
-        p.setFont(f3)
-        p.drawText(QRectF(right, r.top(), ww, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                   fm3.elidedText(where, Qt.TextElideMode.ElideRight, ww))
+        p.drawText(QRectF(r.left() + 7, y + fm1.height() + 1, w, fm2.height()), Qt.AlignmentFlag.AlignHCenter,
+                   fm2.elidedText(apps.where_text(g), Qt.TextElideMode.ElideRight, w))
         p.restore()
 
 
@@ -2781,7 +2810,7 @@ class AppCard(QWidget):
         v.addStretch(1)
 
     def set_icon(self, path):
-        pm = thumb(path, 96, 96) if path else None
+        pm = app_picture(path, 184) if path else None
         self.icon.setVisible(pm is not None)
         if pm is not None:
             self.icon.setPixmap(pm)
@@ -7748,7 +7777,13 @@ class MainWindow(QMainWindow):
         av.setModel(self.apps_model)
         av.setFrameShape(QFrame.Shape.NoFrame)
         av.setUniformItemSizes(True)
-        av.setItemDelegate(AppRowDelegate(self.apps_model, av))
+        av.setViewMode(QListView.ViewMode.IconMode)
+        av.setResizeMode(QListView.ResizeMode.Adjust)
+        av.setMovement(QListView.Movement.Static)
+        av.setSpacing(0)
+        av.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        av.verticalScrollBar().setSingleStep(48)
+        av.setItemDelegate(AppWallDelegate(self.apps_model, av))
         av.setAccessibleName("Applications")
         self.app_icon_reader = None
         self.app_icon_timer = QTimer(self, singleShot=True, interval=60)
@@ -8569,6 +8604,7 @@ class MainWindow(QMainWindow):
             if not it.spare_of and (it.type == "HDF" or not it.game):
                 items[it.id] = (library.disk_name(it.path) if it.type == "HDF" else _title_line(it),
                                 it.path, it.type == "HDF")
+        self.app_items = items
         self.all_apps = apps.find(self.cat, items)
         self.apps_model.icons = {t: p for t, p in self.apps_model.icons.items() if p}    # look again for the rest
 
@@ -8597,17 +8633,19 @@ class MainWindow(QMainWindow):
         self._update_play_top()
 
     def _read_app_icons(self):
-        """Read the Workbench icons the list is waiting for, in the background."""
-        if self.closing:
-            return
-        if self.app_icon_reader is not None and self.app_icon_reader.isRunning():
-            self.app_icon_timer.start(150)
+        """Read the Workbench icons in the background: what is on show first, then all the rest."""
+        if self.closing or not self.all_apps:
             return
         titles, self.apps_model.queue = self.apps_model.queue, []
-        by_title = {g["title"]: g for g in self.all_apps or []}
-        wanted = []
+        if self.app_icon_reader is not None and self.app_icon_reader.isRunning():
+            self.app_icon_reader.first(titles)
+            return
+        titles = list(dict.fromkeys(titles + [g["title"] for g in self.all_apps]))
+        titles = [t for t in titles if t not in self.apps_model.icons]
+        by_title = {g["title"]: g for g in self.all_apps}
+        named, wanted = apps.named_icons(self.cat, self.app_items), []
         for t in titles:
-            sources = apps.icon_sources(self.cat, by_title[t]) if t in by_title else []
+            sources = apps.icon_sources(self.cat, by_title[t], named) if t in by_title else []
             if sources:
                 wanted.append((t, sources))
             else:

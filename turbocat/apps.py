@@ -453,7 +453,7 @@ def find(cat, items, files=None):
             continue
         seen.add(key)
         title = f"{app.title} {_AS_ROMAN.get(main, main)}".strip()
-        row = rows.setdefault(title, {"title": title, "kind": app.kind, "copies": []})
+        row = rows.setdefault(title, {"title": title, "kind": app.kind, "app": app.title, "main": main, "copies": []})
         row["copies"].append({"mid": top, "media": mid, "where": clean_title(inner) or name if inner else name,
                               "holder": name if inner else "", "source": source, "hard": hard,
                               "path": path, "version": version, "inner": inner})
@@ -486,21 +486,44 @@ def where_text(row):
 
 # ---------------------------------------------------------------- their Workbench icons
 
-def icon_sources(cat, row):
-    """Where an application's own Workbench icon is: [(rows down to its disk, the .info file)], hard
-    disk images first (they have the colourful ones). [] when no copy has an icon."""
-    out = []
-    for c in sorted(row["copies"], key=lambda c: not c["hard"]):
-        name = c["path"].replace("\\", "/").rsplit("/", 1)[-1].rsplit(":", 1)[-1] + ".info"
-        want = c["path"].lower() + ".info"
-        hit = next((f["path"] for f in cat.db.execute(
-            "SELECT path FROM files WHERE name = ? COLLATE NOCASE AND media_id = ?", (name, c["media"]))
-            if f["path"].replace("\\", "/").lower() == want), None)
-        if hit is not None:
-            out.append((pictures.chain_to(cat, c["media"]), hit))
-            if len(out) == TRIES:
-                break
+def named_icons(cat, items):
+    """Icons that have an application's name, wherever they are (beside a drawer, or in another
+    folder than its program): {application: [(media id, path, version, on a hard disk)]}."""
+    media = {r["id"]: r["parent_id"] for r in cat.db.execute("SELECT id, parent_id FROM media")}
+    out = {}
+    for start in sorted({n[:2] for n in _BY_NAME} | {n[0] + sep for n in _BY_NAME for sep in " -_"}):
+        for f in cat.db.execute(
+                "SELECT media_id, path, name FROM files WHERE name >= ? COLLATE NOCASE AND name < ? COLLATE NOCASE "
+                "AND name LIKE '%.info' AND is_dir = 0", (start, start[:-1] + chr(ord(start[-1]) + 1))):
+            got = program(f["name"][:-5].strip())
+            if got is None or _NOT_IN.search(f["path"]):
+                continue
+            top = f["media_id"]
+            while media.get(top):
+                top = media[top]
+            if top in items:
+                app, path = got[0], f["path"].replace("\\", "/")
+                version = got[1] or _version_near(app, *[d for d in reversed(re.split(r"[/:]", path)[:-1]) if d])
+                out.setdefault(app.title, []).append((f["media_id"], f["path"], version, items[top][2]))
     return out
+
+
+def icon_sources(cat, row, named):
+    """Where an application's own Workbench icon is: [(rows down to its disk, the .info file)]: beside
+    its program, hard disk images first (they have the colourful ones), then any icon with its name.
+    Never Deluxe Paint IV's for Deluxe Paint III. named: named_icons. [] when there is none."""
+    icons = named.get(row["app"], [])
+    beside = {(media, path.replace("\\", "/").lower()): path for media, path, _, _ in icons}
+    found = []
+    for c in sorted(row["copies"], key=lambda c: (not c["hard"], bool(c["inner"]))):
+        path = beside.get((c["media"], c["path"].lower() + ".info"))
+        if path is not None:
+            found.append((c["media"], path))
+    apart = next(a.by_version for a in APPS if a.title == row["app"])
+    for wanted in ((row["main"], "") if row["main"] else ("",) if apart else ("", None)):
+        found += [(media, path) for media, path, version, hard in sorted(icons, key=lambda n: not n[3])
+                  if wanted is None or version.split(".")[0] == wanted]
+    return [(pictures.chain_to(cat, media), path) for media, path in list(dict.fromkeys(found))[:TRIES]]
 
 
 def _tile(img):
@@ -528,13 +551,13 @@ def _tile(img):
 
 def icon_path(title, sources):
     """Where its icon is kept once read."""
-    key = "|".join([title] + [f"{chain[0]['source']}|{chain[-1]['inner_path']}|{path}" for chain, path in sources[:1]])
+    key = "|".join(["2", title] + [f"{chain[0]['source']}|{chain[-1]['inner_path']}|{path}" for chain, path in sources[:1]])
     return os.path.join(ICON_DIR, hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:20] + ".png")
 
 
 def read_icons(wanted, done, stop=lambda: False):
-    """Read icons: wanted is [(title, icon_sources)]; done(title, file or "") after each. A hard disk
-    image is opened once for them all."""
+    """Read icons: wanted gives (title, icon_sources) pairs; done(title, file or "") after each. A hard
+    disk image is opened once for them all."""
     os.makedirs(ICON_DIR, exist_ok=True)
     with contextlib.ExitStack() as stack:
         opened = {}

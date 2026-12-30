@@ -1,5 +1,6 @@
 """Utilities > By application: well-known applications found by their program files."""
 import os
+import struct
 import sys
 import tempfile
 import types
@@ -9,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from turbocat import apps, scanner, versions, wbicon            # noqa: E402
+from turbocat import amigaimg, apps, scanner, versions, wbicon            # noqa: E402
 from turbocat.catalogue import Catalogue       # noqa: E402
 
 
@@ -114,7 +115,8 @@ class Icons(unittest.TestCase):
                      for r in cat.db.execute("SELECT id, source FROM media WHERE parent_id IS NULL")}
             rows = {r["title"]: r for r in apps.find(cat, items)}
             self.assertEqual(sorted(rows), ["Deluxe Paint", "SnoopDos", "SysInfo", "X-Copy"])
-            wanted = [(t, apps.icon_sources(cat, r)) for t, r in rows.items()]
+            named = apps.named_icons(cat, items)
+            wanted = [(t, apps.icon_sources(cat, r, named)) for t, r in rows.items()]
             self.assertEqual([t for t, w in wanted if not w], ["X-Copy"])
             cat.db.close()
             got = {}
@@ -127,6 +129,35 @@ class Icons(unittest.TestCase):
             with mock.patch.object(apps.pictures, "read_from", side_effect=AssertionError):
                 apps.read_icons([w for w in wanted if w[0] == "Deluxe Paint"], again.__setitem__)
             self.assertEqual(again["Deluxe Paint"], got["Deluxe Paint"])
+
+
+    def test_an_icon_elsewhere_but_never_another_versions(self):
+        with tempfile.TemporaryDirectory() as d:
+            cat = Catalogue(os.path.join(d, "c.db"))
+            mid = cat.add_media(rec("/a/Work.hdf", [
+                ("DH0:Paint/DPaintIV/DPaint", 90000), ("DH0:Paint/DPaintIV/DPaint.info", 900),
+                ("DH0:Old/dpaint3", 90000), ("DH0:Dev/Scala/scala", 90000), ("DH0:Dev/Scala.info", 900)], "hdf"), number=1)
+            items = {mid: ("Work", "/a/Work.hdf", True)}
+            named = apps.named_icons(cat, items)
+            got = {r["title"]: [p for _, p in apps.icon_sources(cat, r, named)] for r in apps.find(cat, items)}
+            cat.db.close()
+        self.assertEqual(got, {"Deluxe Paint IV": ["DH0:Paint/DPaintIV/DPaint.info"], "Deluxe Paint III": [],
+                               "Scala": ["DH0:Dev/Scala.info"]})
+
+    def test_a_newicon(self):
+        """Its colour picture is in the tooltypes; the picture in the usual place is a stand-in."""
+        def text(values, bits):
+            b = "".join(format(v, f"0{bits}b") for v in values)
+            b += "0" * (-len(b) % 7)
+            return bytes(v + 0x20 if v < 0x50 else v + 0x51 for v in (int(b[i:i + 7], 2) for i in range(0, len(b), 7)))
+        pal = [(9, 9, 9), (255, 0, 0), (0, 200, 0), (0, 0, 250)]
+        lines = [b"IM1=B" + bytes([0x21 + 8, 0x21 + 4, 0x21, 0x21 + 4]) + text([v for c in pal for v in c], 8),
+                 b"IM1=" + text([0, 1, 2, 3] * 4, 2), b"IM1=" + text([1] * 16, 2)]
+        data = wbicon.tool_icon() + b"".join(struct.pack(">I", len(x) + 1) + x + b"\0" for x in lines)
+        img = amigaimg.decode_icon(data)
+        self.assertEqual((img.width, img.height, img.note), (8, 4, "NewIcon"))
+        self.assertEqual(img.rgba[:16], bytes([0, 0, 0, 0, 255, 0, 0, 255, 0, 200, 0, 255, 0, 0, 250, 255]))
+        self.assertEqual(img.rgba[-4:], bytes([255, 0, 0, 255]))
 
 
 class HardDisks(unittest.TestCase):

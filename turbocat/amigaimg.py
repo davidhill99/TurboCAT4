@@ -334,6 +334,61 @@ def _glowicon(data):
     return None
 
 
+def _newicon_bits(line):
+    """One line of a NewIcon's text as a stream of bits: each character is 7 of them, those from
+    0xD1 are runs of zeros."""
+    out = []
+    for c in line:
+        if 0x20 <= c <= 0x6F:
+            v = c - 0x20
+        elif 0xA1 <= c <= 0xD0:
+            v = c - 0x51
+        elif c >= 0xD1:
+            out.extend([0] * (7 * (c - 0xD0)))
+            continue
+        else:
+            continue
+        out.extend((v >> b) & 1 for b in range(6, -1, -1))
+    return out
+
+
+def _newicon(data):
+    """A NewIcon (1993-99, Workbench 2 and 3): its colour picture is written as text in the icon's
+    tooltypes, on lines starting IM1=. The picture where icons usually have one is often a tiny
+    stand-in."""
+    lines, at = [], data.find(b"IM1=", 78)
+    while at >= 0:
+        size = struct.unpack(">I", data[at - 4:at])[0]
+        end = data.find(b"\0", at)
+        end = min(at + size, end if end >= 0 else len(data))
+        lines.append(data[at + 4:end])
+        at = data.find(b"IM1=", max(end, at + 4))
+    if not lines or len(lines[0]) < 6:
+        return None
+    head = lines[0]
+    see_through, w, h = head[0] == 0x42, head[1] - 0x21, head[2] - 0x21
+    ncol = ((head[3] - 0x21) << 6) + head[4] - 0x21
+    if not (0 < w <= 93 * 2 and 0 < h <= 93 * 2 and 1 < ncol <= 256):
+        return None
+
+    def values(bits, n):                       # what is left at the end of a line is padding
+        return [int("".join(map(str, bits[i:i + n])), 2) for i in range(0, len(bits) - n + 1, n)]
+    pal, k = values(_newicon_bits(head[5:]), 8), 1
+    while len(pal) < ncol * 3 and k < len(lines):
+        pal += values(_newicon_bits(lines[k]), 8)
+        k += 1
+    depth = max(1, (ncol - 1).bit_length())
+    idx = []
+    for line in lines[k:]:
+        idx += values(_newicon_bits(line), depth)
+    if len(idx) < w * h * 0.9 or len(pal) < ncol * 3:
+        return None
+    out = bytearray()
+    for i in (idx + [0] * (w * h))[:w * h]:
+        out += b"\0\0\0\0" if (see_through and i == 0) or i >= ncol else bytes(pal[i * 3:i * 3 + 3]) + b"\xff"
+    return Image(w, h, bytes(out), depth, "NewIcon")
+
+
 def decode_icon(data: bytes):
     """Decode a Workbench .info icon: OS4 PNG icons are returned as raw PNG bytes,
     GlowIcons and classic icons as an Image. Returns None if it isn't an icon."""
@@ -348,6 +403,12 @@ def decode_icon(data: bytes):
         glow = None
     if glow:
         return glow
+    try:
+        new = _newicon(data)
+    except Exception:
+        new = None
+    if new:
+        return new
     gadget = data[4:48]
     user_data = struct.unpack(">I", gadget[40:44])[0]
     drawer_data = struct.unpack(">I", data[66:70])[0]
