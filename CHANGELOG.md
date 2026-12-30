@@ -11,7 +11,9 @@ Nothing yet.
 
 ## 4.0.0-beta.4 — box art, and TurboView opens big lists quickly (28 December 2026)
 
-- **Box art.** Games › By game has a Pictures switch: Title screens (the list as before) or Box art, a wall of game boxes. The covers come from the collection Find pictures online already uses, by each game's title, as you scroll to them, and are kept; a game with no cover shows its title screen. No account is needed, and it asks first if you haven't said yes to looking online. TurboCAT remembers which you chose.
+- **Box art.** Games › By game has a Pictures switch: Title screens (the list as before) or Box art, a wall of game boxes. The covers come from the collection Find pictures online already uses, by each game's title, as you scroll to them, and are kept; a game with no cover shows its title screen. A game nobody has a picture of gets a plain box with its title. No account is needed, and it asks first if you haven't said yes to looking online. TurboCAT remembers which you chose.
+- **Shortened titles find their pictures.** Hard disk menus cut titles short and add tags ("Lords Of The Realm AADe", "Secret Of Monkey Isl. Es", "James Pond 2 Robocod CD32"). They are now matched to the full title: on a collection with AmigaVision and AGS, the games with a box went from about 2,000 of 4,900 to about 3,200. Where two games could be meant, or it might be a sequel, neither is used.
+- **Title screens from online** also show in the list for hard disk games whose menu has no picture, as in AGS.
 - **Box, title screen and an in-game shot** of the chosen game in the panel on the right: click one to see it larger.
 - **Copy and utility disks are no longer listed as games.** Copies TurboCAT had repaired were the main cause: away from their Applications folder, a disk that starts itself was guessed to be a game. A repaired copy now counts as whatever its original is.
 - **Games with words like "magic" or "killer" in the title are found** (Magic Pockets, A-10 Tank Killer): a known game's title now counts for more than the words in it.

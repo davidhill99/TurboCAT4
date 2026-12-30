@@ -2339,6 +2339,7 @@ class CollectionGamesModel(DiskGamesModel):
         super().__init__(show_disk=False)
         self.queue, self.asked, self.rows_of = [], set(), {}
         self.boxes = False                # show box art (else title screens)
+        self.online = False               # looking for pictures online is allowed
         self.art = {}                     # (title, kind) -> its file, "" if there is none
         self.art_queue, self.art_rows, self.art_busy = [], {}, set()
 
@@ -2364,8 +2365,19 @@ class CollectionGamesModel(DiskGamesModel):
     def art_read(self, title, kind, path):
         self.art[(title, kind)] = path
         n = self.art_rows.get(title)
-        if n is not None and kind == gameart.BOX:
+        if n is not None:
             self.dataChanged.emit(self.index(n, 0), self.index(n, 1))
+
+    def online_picture(self, title, kinds):
+        """The first of these kinds the online collection has: its file, None while they are looked
+        for, "" if it has none of them (or looking online is off)."""
+        if not self.online:
+            return ""
+        for kind in kinds:
+            got = self.ask_art(title, kind)
+            if got != "":
+                return got
+        return ""
 
     def picture(self, g, row=None):
         """The picture for a game's row: its menu screenshot once read (asked for if not), else a
@@ -2445,6 +2457,8 @@ class GameRowDelegate(QStyledItemDelegate):
         x += self.STAR_W
         sx, sy = x, r.top() + (r.height() - self.SLOT_H) // 2
         path = self.model.picture(g, src.row())
+        if not path and not g.get("shot"):
+            path = self.model.online_picture(g["title"], (gameart.TITLE, gameart.SNAP))
         pm = thumb(path, self.SLOT_W, self.SLOT_H) if path else None
         if pm is not None:
             px, py = sx + (self.SLOT_W - pm.width()) // 2, sy + (self.SLOT_H - pm.height()) // 2
@@ -2492,6 +2506,25 @@ class GameWallDelegate(QStyledItemDelegate):
     def sizeHint(self, opt, index):
         return QSize(self.CELL_W, self.CELL_H)
 
+    PLAIN = ("#1d4f91", "#7a3b69", "#2f6b4f", "#8a4b1f", "#4a4e8c", "#8c2f39", "#30606b", "#5b5b2e")
+
+    def plain_box(self, p, r, title):
+        """A box of our own for a game nobody has a picture of: a plain colour, always the same for
+        the same title, with the title on it."""
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(self.PLAIN[sum(title.encode()) % len(self.PLAIN)]))
+        p.drawRect(r)
+        p.setBrush(QColor(255, 255, 255, 40))
+        p.drawRect(QRectF(r.left(), r.top(), 7, r.height()))        # the spine
+        p.setPen(QColor("#ffffff"))
+        p.setFont(ui_font(14, QFont.Weight.Bold))
+        p.save()
+        p.setClipRect(r)
+        p.drawText(r.adjusted(16, 14, -9, -40),
+                   int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop) | Qt.TextFlag.TextWordWrap, title)
+        p.restore()
+        p.drawPixmap(int(r.right()) - 30, int(r.bottom()) - 30, icon("game", 20))
+
     def paint(self, p, opt, index):
         g = index.data(Qt.ItemDataRole.UserRole)
         if g is None:
@@ -2505,8 +2538,11 @@ class GameWallDelegate(QStyledItemDelegate):
             p.setBrush(C["accent-tint"])
             p.drawRoundedRect(QRectF(r).adjusted(3, 3, -3, -3), 6, 6)
         bx, by = r.left() + (r.width() - self.BOX_W) // 2, r.top() + 10
-        box = self.model.ask_art(g["title"], gameart.BOX)
-        path = box or (self.model.picture(g) if box == "" else None)
+        # its box; else the picture it has here; else any other the online collection has
+        path = self.model.online_picture(g["title"], (gameart.BOX,))
+        if path == "":
+            path = self.model.picture(g) or (None if g.get("shot") else self.model.online_picture(
+                g["title"], (gameart.TITLE, gameart.SNAP)))
         pm = thumb(path, self.BOX_W, self.BOX_H) if path else None
         if pm is not None:
             # boxes stand on the shelf: lined up along the bottom
@@ -2515,7 +2551,9 @@ class GameWallDelegate(QStyledItemDelegate):
             p.setPen(QPen(C["line"], 1))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(px, py, pm.width() - 1, pm.height() - 1)
-        else:
+        elif path == "":
+            self.plain_box(p, QRectF(bx + 6, by, self.BOX_W - 12, self.BOX_H), g["title"])
+        else:                                   # still being fetched
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(C["neutral-tint"])
             p.drawRoundedRect(QRectF(bx, by, self.BOX_W, self.BOX_H), 4, 4)
@@ -8075,6 +8113,7 @@ class MainWindow(QMainWindow):
 
     def _show_boxes(self, on):
         self.games_model.boxes = on
+        self.games_model.online = bool(self.cat.get_meta("online_pictures", False))
         (self.pics_boxes if on else self.pics_titles).setChecked(True)
         self.games_views.setCurrentWidget(self.games_wall if on else self.games_view)
 
@@ -9541,6 +9580,7 @@ class MainWindow(QMainWindow):
             if box.exec() != QMessageBox.StandardButton.Yes:
                 return
             self.cat.set_meta("online_pictures", True)
+            self.games_model.online = True
         if self.pic_worker is not None:      # finish the disk search first, then go online
             self.pic_worker.online = True
             self.pic_asked = True

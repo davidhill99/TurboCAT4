@@ -79,6 +79,34 @@ class ArtTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.tmp.name), [])
 
 
+class MatchTest(unittest.TestCase):
+    """Names as hard disk menus shorten them, against the collection's."""
+    HAS = ("King's Quest II - Romancing the Throne", "Magic Pockets (Europe)", "Turrican", "Turrican II - The Final Fight",
+           "James Pond II - Codename RoboCod", "Valhalla - Before the War", "Valhalla and the Lord of Infinity",
+           "Secret of Monkey Island, The", "Aigle d'Or, L' - Le Retour", "Lotus III - The Ultimate Challenge",
+           "Lords of the Realm", "Gobliins 2 - The Prince Buffoon", "Time")
+
+    def box(self, title):
+        ix = {}
+        for t in self.HAS:
+            c = pictures.clean_title(t)
+            for key in (pictures.normal(c), "~" + pictures.loose(c)):
+                pictures._add(ix, key, gameart.BOX, t + ".png", f"{gameart.BOX}/{t}.png")
+        got = gameart.find(ix, title).get(gameart.BOX)
+        return got and got.split("/", 1)[1][:-4]
+
+    def test_shortened_and_tagged_names(self):
+        for title, want in (("King's Quest II", self.HAS[0]), ("Kings Quest 2 Fr", self.HAS[0]),
+                            ("Magic Pockets US", self.HAS[1]), ("Turrican 2 AA", self.HAS[3]),
+                            ("James Pond 2 Robocod CD32", self.HAS[4]), ("Secret Of Monkey Isl. De", self.HAS[7]),
+                            ("Lords Of The Realm AADe", self.HAS[10]), ("Gobliins 2 It", self.HAS[11])):
+            self.assertEqual(self.box(title), want, title)
+
+    def test_rather_none_than_the_wrong_one(self):
+        for title in ("Valhalla", "Turrican 3", "Lotus", "Aigle D'Or", "Time Runners 04", "US", "It"):
+            self.assertIsNone(self.box(title), title)
+
+
 class WhatIsAGameTest(unittest.TestCase):
     def classify(self, *disks):
         with tempfile.TemporaryDirectory() as t:
