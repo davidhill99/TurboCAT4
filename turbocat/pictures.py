@@ -630,8 +630,9 @@ def clean_title(name):
             base = stem
     base = re.split(r"\s*[\(\[]", base, maxsplit=1)[0]
     base = base.replace("_", " ")
-    # Names without TOSEC brackets: "Lemmings 2 The Tribes demo-playable 1993 Psygnosis"
-    base = re.sub(r"\s+(demo[- ]?(playable|rolling)?|(19|20)[0-9x]{2})\b.*$", "", base, flags=re.I)
+    # Names without TOSEC brackets: "Lemmings 2 The Tribes demo-playable 1993 Psygnosis" (but 2000
+    # is part of a title: SimCity 2000, Gunship 2000)
+    base = re.sub(r"\s+(demo[- ]?(playable|rolling)?|(19[0-9x]|20(?!00)[0-9x])[0-9x])\b.*$", "", base, flags=re.I)
     base = re.sub(r"[\s\-]*\b(disk|disc)\s*([0-9]+|[a-d])(\s*of\s*[0-9]+)?\s*$", "", base, flags=re.I)
     base = re.sub(r"\s+v?[0-9]+(\.[0-9]+)+[a-z]?\s*$", "", base, flags=re.I)   # versions
     base = _JUNK_PREFIX.sub("", base)                                          # "ZZZ-UNK-Ishar 3"

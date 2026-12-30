@@ -21,7 +21,7 @@ LIST_MAX_AGE = 60 * 86400
 SPARQL = "https://query.wikidata.org/sparql"
 SUMMARY = "https://en.wikipedia.org/api/rest_v1/page/summary/"
 CONSENT = "online_info"      # meta: the user agreed to look up games and utilities online
-RULES = 1                    # bump when the matching improves, so items are matched again
+RULES = 2                    # bump when the matching improves, so items are matched again
 PAUSE = 1.0                  # seconds between Wikipedia requests (be polite, and keep the load low)
 
 LINKS = {"hol": ("Hall of Light", "https://amiga.abime.net/{}"),

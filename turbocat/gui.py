@@ -35,7 +35,7 @@ from . import APP_NAME, CONTACT, DONATE, LICENCE, VERSION
 from . import ags, amigaimg, aminet, background, diskmap, drivesound, explain, feedback, paths, privacy, madepics, readers, repair, replace, stats
 from .bootblock import best_title
 from .catalogue import Catalogue, matches, search_words
-from . import gameart, library, ownnames, places, reveal, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
+from . import gameart, library, lists, ownnames, places, reveal, coverdisks, datlists, folders, gameinfo, magcovers, dups as dupes, favourites as favs, identify, setup as setupcheck, sets as disksets, utilities, versions as vers, emulator, games, gotek, music, pictures, turboview
 from .scanner import BIG_ARCHIVE, recheck, rescan_all, scan
 from .jobs import InfoWorker, OnlineAgainWorker, PictureWorker, TurboViewWorker
 
@@ -2452,9 +2452,16 @@ class GameRowDelegate(QStyledItemDelegate):
         if selected:
             p.fillRect(r.left(), r.top(), 3, r.height(), C["accent"])
         x = r.left() + self.PAD
-        starred = CollectionGamesModel.key(g) in self.model.starred
-        p.drawPixmap(x, r.top() + (r.height() - 16) // 2, icon("star" if starred else "star-off", 16))
+        missing = not g["copies"]               # in a list of games, one you don't have
+        if not missing:
+            starred = CollectionGamesModel.key(g) in self.model.starred
+            p.drawPixmap(x, r.top() + (r.height() - 16) // 2, icon("star" if starred else "star-off", 16))
         x += self.STAR_W
+        if g.get("rank"):
+            p.setFont(data_font(13))
+            p.setPen(C["ink-muted"])
+            p.drawText(QRectF(x, r.top(), 32, r.height()), Qt.AlignmentFlag.AlignCenter, str(g["rank"]))
+            x += 40
         sx, sy = x, r.top() + (r.height() - self.SLOT_H) // 2
         path = self.model.picture(g, src.row())
         if not path and not g.get("shot"):
@@ -2462,7 +2469,9 @@ class GameRowDelegate(QStyledItemDelegate):
         pm = thumb(path, self.SLOT_W, self.SLOT_H) if path else None
         if pm is not None:
             px, py = sx + (self.SLOT_W - pm.width()) // 2, sy + (self.SLOT_H - pm.height()) // 2
+            p.setOpacity(0.35 if missing else 1)
             p.drawPixmap(px, py, pm)
+            p.setOpacity(1)
             p.setPen(QPen(C["line"], 1))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(px, py, pm.width() - 1, pm.height() - 1)
@@ -2475,19 +2484,21 @@ class GameRowDelegate(QStyledItemDelegate):
         f1, f2, f3 = ui_font(14, QFont.Weight.Medium), data_font(12), ui_font(12)
         fm1, fm2, fm3 = QFontMetrics(f1), QFontMetrics(f2), QFontMetrics(f3)
         n = len(g["copies"])
-        where = library.where_text(g) + (f"  ·  {n} copies" if n > 1 else "")
+        where = ("Not in your collection" if missing else
+                 library.where_text(g) + (f"  ·  {n} copies" if n > 1 else ""))
         ww = min(fm3.horizontalAdvance(where) + 6, int(r.width() * 0.4))
         right = r.right() - self.PAD - ww
         tw = right - 16 - x
-        y = r.top() + (r.height() - fm1.height() - fm2.height()) / 2
+        about = library.facts(g)
+        y = r.top() + (r.height() - fm1.height() - (fm2.height() if about else 0)) / 2
         p.setFont(f1)
-        p.setPen(C["ink"])
+        p.setPen(C["ink-muted"] if missing else C["ink"])
         p.drawText(QRectF(x, y, tw, fm1.height()), Qt.AlignmentFlag.AlignLeft,
                    fm1.elidedText(g["title"], Qt.TextElideMode.ElideRight, int(tw)))
         p.setFont(f2)
         p.setPen(C["ink-muted"])
         p.drawText(QRectF(x, y + fm1.height(), tw, fm2.height()), Qt.AlignmentFlag.AlignLeft,
-                   fm2.elidedText(library.facts(g), Qt.TextElideMode.ElideRight, int(tw)))
+                   fm2.elidedText(about, Qt.TextElideMode.ElideRight, int(tw)))
         p.setFont(f3)
         p.drawText(QRectF(right, r.top(), ww, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                    fm3.elidedText(where, Qt.TextElideMode.ElideRight, ww))
@@ -2538,6 +2549,8 @@ class GameWallDelegate(QStyledItemDelegate):
             p.setPen(QPen(C["accent"], 2))
             p.setBrush(C["accent-tint"])
             p.drawRoundedRect(QRectF(r).adjusted(3, 3, -3, -3), 6, 6)
+        missing = not g["copies"]               # in a list of games, one you don't have
+        p.setOpacity(0.35 if missing else 1)
         bx, by = r.left() + (r.width() - self.BOX_W) // 2, r.top() + 10
         # its box; else the picture it has here; else any other the online collection has
         path = self.model.online_picture(g["title"], (gameart.BOX,))
@@ -2559,6 +2572,15 @@ class GameWallDelegate(QStyledItemDelegate):
             p.setBrush(C["neutral-tint"])
             p.drawRoundedRect(QRectF(bx, by, self.BOX_W, self.BOX_H), 4, 4)
             p.drawPixmap(bx + (self.BOX_W - 24) // 2, by + (self.BOX_H - 24) // 2, icon("game", 24))
+        p.setOpacity(1)
+        if g.get("rank"):                       # its number in the list, on the corner of the box
+            tag = QRectF(bx + 6, by + self.BOX_H - 24, 34, 18)
+            p.setPen(QPen(C["line"], 1))
+            p.setBrush(C["surface"])
+            p.drawRoundedRect(tag, 3, 3)
+            p.setPen(C["ink"])
+            p.setFont(ui_font(11, QFont.Weight.Bold))
+            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, str(g["rank"]))
         if library.is_demo(g["title"]):          # it may wear the full game's box: say what it is
             tag = QRectF(bx + self.BOX_W - 52, by + self.BOX_H - 24, 46, 18)
             p.setPen(Qt.PenStyle.NoPen)
@@ -2567,7 +2589,7 @@ class GameWallDelegate(QStyledItemDelegate):
             p.setPen(QColor("#000000"))
             p.setFont(ui_font(10, QFont.Weight.Bold))
             p.drawText(tag, Qt.AlignmentFlag.AlignCenter, "DEMO")
-        if CollectionGamesModel.key(g) in self.model.starred:
+        if not missing and CollectionGamesModel.key(g) in self.model.starred:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(C["surface"])
             p.drawEllipse(QRectF(r.left() + 6, r.top() + 6, 24, 24))
@@ -2575,7 +2597,7 @@ class GameWallDelegate(QStyledItemDelegate):
         f = ui_font(12, QFont.Weight.Medium)
         fm = QFontMetrics(f)
         p.setFont(f)
-        p.setPen(C["ink"])
+        p.setPen(C["ink-muted"] if missing else C["ink"])
         area = QRectF(r.left() + 8, by + self.BOX_H + 5, r.width() - 16, fm.height() * 2 + 2)
         # two lines, the second shortened if the title is longer still
         words, first = g["title"].split(), ""
@@ -2679,6 +2701,9 @@ class GameCard(QWidget):
                 row += 1
         self.grid.setColumnStretch(1, 1)
         self._clear(self.copies)
+        if not g["copies"]:
+            lab = _wrap_label("Not in your collection, as far as TurboCAT can tell from the titles.", ui_font(13), "muted")
+            self.copies.addWidget(lab)
         for k, c in enumerate(g["copies"]):
             line = QHBoxLayout()
             line.setSpacing(8)
@@ -7445,6 +7470,24 @@ class MainWindow(QMainWindow):
         self.pics_titles.clicked.connect(lambda: self.set_game_pictures(False))
         self.pics_boxes.clicked.connect(lambda: self.set_game_pictures(True))
         bar.addStretch(1)
+        show = QLabel("Show")
+        show.setFont(ui_font(12))
+        show.setObjectName("muted")
+        bar.addWidget(show)
+        self.games_list = QComboBox()
+        self.games_list.setFont(ui_font(13))
+        self.games_list.setMinimumHeight(30)
+        self.games_list.setAccessibleName("Which games to show")
+        self.games_list.addItem("All my games", "")
+        self.games_list.setItemData(0, "Every game in your collection", Qt.ItemDataRole.ToolTipRole)
+        for key, (name, about, _) in lists.LISTS.items():
+            self.games_list.addItem(name, key)
+            self.games_list.setItemData(self.games_list.count() - 1, about, Qt.ItemDataRole.ToolTipRole)
+        self.games_list.setCurrentIndex(max(0, self.games_list.findData(self.cat.get_meta("games_list", "") or "")))
+        self.games_list.setToolTip("All your games, or a well-known list: the ones you have, and "
+                                   "greyed, the ones you don't")
+        self.games_list.currentIndexChanged.connect(self._games_list_chosen)
+        bar.addWidget(self.games_list)
         gp.addLayout(bar)
         gl = QHBoxLayout()
         gl.setContentsMargins(0, 0, 0, 0)
@@ -7993,6 +8036,11 @@ class MainWindow(QMainWindow):
             if idx.isValid():
                 self.details.star_game(idx.data(Qt.ItemDataRole.UserRole))
             return
+        if self.stack.currentWidget() is self.games_page:         # Games › By game: the game chosen there
+            idx = self.games_view.currentIndex()
+            if idx.isValid():
+                self._star_any_game(idx.data(Qt.ItemDataRole.UserRole))
+            return
         if self.filter == "music" and self.tune_view and self.stack.currentWidget() is self.tunes_table:
             idx = self.tunes_table.currentIndex()
             if idx.isValid():
@@ -8086,15 +8134,23 @@ class MainWindow(QMainWindow):
         idx = self.games_view.currentIndex()
         was = idx.data(Qt.ItemDataRole.UserRole)["title"] if idx.isValid() else None
         self.games_model.starred = favs.load(self.cat)
-        self.games_model.set_games(self.all_games)
+        key = self.games_list.currentData()
+        rows = lists.rows(key, self.all_games) if key else self.all_games
+        self.games_model.set_games(rows)
+        self.games_index.setVisible(not key)            # a list is in its own order, not A to Z
         self.games_proxy.set_text(text)
         n = self.games_proxy.rowCount()
         self.games_index.set_rows([self.games_proxy.index(i, 0).data(Qt.ItemDataRole.UserRole)["title"]
                                    for i in range(n)])
         inside = sum(1 for g in self.all_games if any(c["item"] is None for c in g["copies"]))
-        self.result_label.setText(
-            _n(n, "game") + (f" matching “{text}”" if text else
-                             f" · {inside:,} of them on hard disks · double-click to play"))
+        if key:
+            have = sum(1 for g in rows if g["copies"])
+            self.result_label.setText(f"{lists.LISTS[key][0]}: you have {have} of {len(rows)}" +
+                                      (f" · {n} matching “{text}”" if text else ""))
+        else:
+            self.result_label.setText(
+                _n(n, "game") + (f" matching “{text}”" if text else
+                                 f" · {inside:,} of them on hard disks · double-click to play"))
         if not n:
             self.message.setText(f"No games match “{text}”." if text else "No games in the catalogue.")
             self.stack.setCurrentWidget(self.message)
@@ -8103,6 +8159,10 @@ class MainWindow(QMainWindow):
         rows = [self.games_proxy.index(i, 0) for i in range(n)]
         self.games_view.setCurrentIndex(next(
             (i for i in rows if i.data(Qt.ItemDataRole.UserRole)["title"] == was), rows[0]))
+
+    def _games_list_chosen(self):
+        self.cat.set_meta("games_list", self.games_list.currentData())
+        self.run_search()
 
     def _show_copy(self, c):
         """Show the item a copy of a game is (or is on), and a hard disk game's screenshot."""
@@ -8223,8 +8283,9 @@ class MainWindow(QMainWindow):
         self.details.game_card.set_art({})
         self._show_art(g)
         self.play_top.setText("Play")
-        self.play_top.setEnabled(True)
-        self.play_top.setToolTip("Start this game from " + g["copies"][0]["where"])
+        self.play_top.setEnabled(bool(g["copies"]))
+        self.play_top.setToolTip("Start this game from " + g["copies"][0]["where"] if g["copies"] else
+                                 "You don't have this one")
 
     def _play_copy(self, c):
         if c["item"] is None:
@@ -8235,7 +8296,7 @@ class MainWindow(QMainWindow):
 
     def _play_any_game(self, index):
         g = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
-        if g is None or (QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton
+        if g is None or not g["copies"] or (QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton
                          and self.games_views.currentWidget() is self.games_view
                          and on_star(self.games_view, index)):
             return
@@ -8245,7 +8306,7 @@ class MainWindow(QMainWindow):
         view = self.games_views.currentWidget()
         index = view.indexAt(pos)
         g = index.data(Qt.ItemDataRole.UserRole) if index.isValid() else None
-        if g is None:
+        if g is None or not g["copies"]:
             return
         menu = QMenu(self)
         for c in g["copies"]:
@@ -8270,6 +8331,8 @@ class MainWindow(QMainWindow):
             self.run_search()
 
     def _star_any_game(self, g):
+        if not g["copies"]:
+            return
         c = g["copies"][0]
         if c["item"] is None:
             self.details.star_game(c)
@@ -8592,7 +8655,8 @@ class MainWindow(QMainWindow):
         ids = set(self.selected_ids())
         chosen = [it for it in self.model.items if it.id in ids]
         if self.stack.currentWidget() is self.games_page:          # Games › By game
-            on, text = self.games_view.currentIndex().isValid(), "Play"
+            idx = self.games_view.currentIndex()
+            on, text = idx.isValid() and bool(idx.data(Qt.ItemDataRole.UserRole)["copies"]), "Play"
         elif not chosen:
             on, text = False, "Play"
         elif all(it.type == "Module" for it in chosen):
@@ -8618,8 +8682,9 @@ class MainWindow(QMainWindow):
             return
         if self.stack.currentWidget() is self.games_page:     # Games › Games
             idx = self.games_view.currentIndex()
-            if idx.isValid():
-                self._play_copy(idx.data(Qt.ItemDataRole.UserRole)["copies"][0])
+            copies = idx.data(Qt.ItemDataRole.UserRole)["copies"] if idx.isValid() else []
+            if copies:
+                self._play_copy(copies[0])
             return
         ids = self.selected_ids()
         chosen = [it for it in self.model.items if it.id in set(ids)]

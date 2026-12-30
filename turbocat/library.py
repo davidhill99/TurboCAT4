@@ -14,9 +14,14 @@ _WHD = {}                         # media id -> its WHDLoad folders no menu list
 HIDDEN_KINDS = {"Module"}          # music modules are in the Tunes list, not here
 
 
+_HALF = re.compile(r"\s2\.5\b")    # 'Rick Dangerous 2.5' is a game of its own, not version 2.5 of the first
+
+
 def match_key(title):
     """Titles that differ only in punctuation, 'The', edition words or a version number match:
     'Lemmings 2: The Tribes', 'Lemmings 2 - The Tribes' and 'Lemmings 2 The Tribes v1.1'."""
+    if _HALF.search(title):
+        return pictures.normal(title)
     t = pictures.clean_title(title) or title
     return pictures.normal(pictures.loose(t)) or pictures.normal(title)
 

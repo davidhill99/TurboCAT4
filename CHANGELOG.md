@@ -7,7 +7,9 @@ What changed in each release, newest first. Work not yet in a numbered release i
 
 ## Unreleased
 
-Nothing yet.
+- **The 100 best-known Amiga games.** Games › By game has a Show box: All my games, or 100 best-known, which shows how many of them you have ("you have 63 of 100"), in order, with the ones you don't have greyed. It works with either Pictures view and with the search. The list comes with TurboCAT, so it needs no internet or account. It is made from Wikidata, which is in the public domain, by how many languages Wikipedia covers each game in: how widely known a game is, not how good. TurboCAT only lists the games you are missing; it doesn't fetch them.
+- **Fixed: Ctrl+D in By game** stars the game chosen there. It starred whatever was last selected in the list of disks.
+- **Fixed: SimCity 2000 was taken for SimCity** (and Gunship 2000 for Gunship): the 2000 was read as a year. They are now games of their own in By game, with their own pictures and details. Rick Dangerous 2.5 is no longer counted as a copy of Rick Dangerous either.
 
 ## 4.0.0-beta.4 — box art, and TurboView opens big lists quickly (28 December 2026)
 
